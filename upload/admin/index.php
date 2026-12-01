@@ -1,8 +1,8 @@
 <?php
 // Version
-define('VERSION', '2.6.0');
-define('REVISION', 20261125);
-define('RELEASED', '2026-11-25');
+define('VERSION', '2.6.1');
+define('REVISION', 20261201);
+define('RELEASED', '2026-12-01');
 
 // Configuration
 if (file_exists('config.php')) {

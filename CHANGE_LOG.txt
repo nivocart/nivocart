@@ -4,9 +4,14 @@
 ---------------
 
 
-NivoCart v2.6.X
+NivoCart v2.X.X
 ---------------
 Release: TBA
+
+
+NivoCart v2.6.1
+---------------
+Release: 01/12/2026
 
 - Add new Video Watch Page for better Search Engine videos indexation.
 - Fix a Admin Dashboard rendering issue when no order has been received yet.
