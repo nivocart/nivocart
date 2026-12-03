@@ -88,14 +88,82 @@ class FileUpload {
 			return false;
 		}
 
-		// Contents: no PHP tags and no HTML/SVG/script markup
+		// Contents: no PHP code and no HTML/SVG/script markup
 		$content = file_get_contents($tmp_name);
 
-		if ($content === false || preg_match('/<\?(?:php|=)|<\?\s|<script|<svg|<html|<iframe|<object|<embed|<!doctype\s+html/i', $content)) {
+		if ($content === false || $this->hasActiveContent($content)) {
 			return false;
 		}
 
 		return true;
+	}
+
+	/**
+	 * Look for PHP code or HTML/SVG/script markup inside a file
+	 *
+	 * Long markers are always refused. The short PHP tags ("<?=" and "<? ") are only three bytes long
+	 * and turn up by chance in compressed data (photos, PDF, ZIP), so a file holding one of them is
+	 * only refused if PHP could actually compile it: a file with a syntax error cannot run at all.
+	 *
+	 * @param string $content File contents
+	 *
+	 * @return bool True if the file must be refused
+	 */
+	private function hasActiveContent(string $content): bool {
+		if (preg_match('/<\?php|<script|<svg[\s\/>:]|<html|<iframe|<object|<embed|<!doctype\s+html/i', $content)) {
+			return true;
+		}
+
+		if (!preg_match('/<\?[=\s]/', $content)) {
+			return false;
+		}
+
+		// A bare "<?" only opens PHP when short_open_tag is enabled, so read the file both ways: on, then off
+		foreach (['<?php ', '< ?'] as $replacement) {
+			$source = preg_replace('/<\?(?!=)/', $replacement, $content);
+
+			if ($source === null || $this->isRunnablePhp($source)) {
+				return true;
+			}
+
+			unset($source);
+		}
+
+		return false;
+	}
+
+	/**
+	 * Check whether a file holds PHP code that compiles. The code is only parsed, never executed.
+	 *
+	 * @param string $source File contents
+	 *
+	 * @return bool True if there is PHP code that could run, or if this cannot be checked
+	 */
+	private function isRunnablePhp(string $source): bool {
+		if (!function_exists('token_get_all')) {
+			return true;
+		}
+
+		// Binary data makes the PHP lexer raise warnings, which must not reach the page or the logs
+		set_error_handler(static function (): bool {
+			return true;
+		});
+
+		try {
+			$tokens = @token_get_all($source, TOKEN_PARSE);
+		} catch (CompileError $e) {
+			return false;
+		} finally {
+			restore_error_handler();
+		}
+
+		foreach ($tokens as $token) {
+			if (is_array($token) && ($token[0] === T_OPEN_TAG || $token[0] === T_OPEN_TAG_WITH_ECHO)) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
