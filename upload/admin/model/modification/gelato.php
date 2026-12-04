@@ -1,0 +1,357 @@
+<?php
+/**
+ * Class ModelModificationGelato
+ *
+ * Database helpers for the Gelato modification: blank products, their variants (Gelato product IDs)
+ * and their print areas.
+ *
+ * Location: admin/model/modification/gelato.php
+ *
+ * @package NivoCart
+ */
+class ModelModificationGelato extends Model {
+	private const TABLES = ['gelato_base', 'gelato_variant', 'gelato_base_area'];
+
+	/**
+	 * Check whether all tables of the modification exist.
+	 *
+	 * @return bool
+	 */
+	public function tablesExist(): bool {
+		foreach (self::TABLES as $table) {
+			$result = $this->db->query("SHOW TABLES LIKE '" . $this->db->escape(str_replace('_', '\_', DB_PREFIX . $table)) . "'");
+
+			if (!$result->num_rows) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Create the missing tables and the default settings.
+	 *
+	 * @return void
+	 */
+	public function install(): void {
+		$this->db->query("CREATE TABLE IF NOT EXISTS `" . DB_PREFIX . "gelato_base` (
+			`base_id` int NOT NULL AUTO_INCREMENT,
+			`name` varchar(255) NOT NULL,
+			`category` varchar(128) NOT NULL DEFAULT '',
+			`note` text NOT NULL,
+			`status` tinyint(1) NOT NULL DEFAULT '1',
+			`date_added` datetime NOT NULL,
+			`date_modified` datetime NOT NULL,
+			PRIMARY KEY (`base_id`)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+
+		$this->db->query("CREATE TABLE IF NOT EXISTS `" . DB_PREFIX . "gelato_variant` (
+			`variant_id` int NOT NULL AUTO_INCREMENT,
+			`base_id` int NOT NULL,
+			`product_uid` varchar(255) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL,
+			`label` varchar(255) NOT NULL DEFAULT '',
+			`attributes` text NOT NULL,
+			`weight` decimal(15,4) NOT NULL DEFAULT '0.0000',
+			`weight_unit` varchar(16) NOT NULL DEFAULT '',
+			`supported` tinyint(1) NOT NULL DEFAULT '0',
+			`check_status` varchar(16) NOT NULL DEFAULT 'unchecked',
+			`message` varchar(255) NOT NULL DEFAULT '',
+			`cost` decimal(15,4) NOT NULL DEFAULT '0.0000',
+			`shipping` decimal(15,4) DEFAULT NULL,
+			`shipping_method` varchar(255) NOT NULL DEFAULT '',
+			`days_min` int NOT NULL DEFAULT '0',
+			`days_max` int NOT NULL DEFAULT '0',
+			`currency` varchar(3) NOT NULL DEFAULT '',
+			`fulfilment_country` varchar(2) NOT NULL DEFAULT '',
+			`quote_country` varchar(2) NOT NULL DEFAULT '',
+			`date_checked` datetime DEFAULT NULL,
+			`sort_order` int NOT NULL DEFAULT '0',
+			PRIMARY KEY (`variant_id`),
+			UNIQUE KEY `base_product` (`base_id`,`product_uid`)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+
+		$this->db->query("CREATE TABLE IF NOT EXISTS `" . DB_PREFIX . "gelato_base_area` (
+			`area_id` int NOT NULL AUTO_INCREMENT,
+			`base_id` int NOT NULL,
+			`variant_id` int NOT NULL DEFAULT '0',
+			`name` varchar(128) NOT NULL,
+			`file_type` varchar(32) NOT NULL DEFAULT 'default',
+			`width_mm` decimal(8,2) NOT NULL,
+			`height_mm` decimal(8,2) NOT NULL,
+			`bleed_mm` decimal(8,2) NOT NULL DEFAULT '0.00',
+			`dpi` int NOT NULL DEFAULT '300',
+			`sort_order` int NOT NULL DEFAULT '0',
+			PRIMARY KEY (`area_id`),
+			KEY `base_id` (`base_id`)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+
+		$this->load->model('setting/setting');
+
+		if (!$this->model_setting_setting->getSetting('gelato')) {
+			$this->load->model('localisation/country');
+
+			$country = $this->model_localisation_country->getCountry((int)$this->config->get('config_country_id'));
+
+			$this->model_setting_setting->editSetting('gelato', [
+				'gelato_api_key'             => '',
+				'gelato_country'             => !empty($country['iso_code_2']) ? $country['iso_code_2'] : 'GB',
+				'gelato_currency'            => (string)$this->config->get('config_currency') ?: 'GBP',
+				'gelato_quote_city'          => 'London',
+				'gelato_quote_postcode'      => 'SW1A 1AA',
+				'gelato_order_mode'          => 'draft',
+				'gelato_retention_unordered' => 7,
+				'gelato_retention_delivered' => 60
+			]);
+		}
+	}
+
+	/**
+	 * Remove the tables of the modification.
+	 *
+	 * @return void
+	 */
+	public function uninstall(): void {
+		foreach (self::TABLES as $table) {
+			$this->db->query("DROP TABLE IF EXISTS `" . DB_PREFIX . $table . "`");
+		}
+	}
+
+	/**
+	 * List of the blank products with their variant and print area totals.
+	 *
+	 * @param int $start
+	 * @param int $limit
+	 *
+	 * @return array<int, array<string, mixed>>
+	 */
+	public function getBases(int $start = 0, int $limit = 20): array {
+		$query = $this->db->query("SELECT b.*,
+			(SELECT COUNT(*) FROM `" . DB_PREFIX . "gelato_variant` v WHERE v.base_id = b.base_id) AS variant_total,
+			(SELECT COUNT(*) FROM `" . DB_PREFIX . "gelato_variant` v WHERE v.base_id = b.base_id AND v.check_status = 'ok') AS variant_ok,
+			(SELECT COUNT(*) FROM `" . DB_PREFIX . "gelato_base_area` a WHERE a.base_id = b.base_id) AS area_total,
+			(SELECT MIN(v.cost) FROM `" . DB_PREFIX . "gelato_variant` v WHERE v.base_id = b.base_id AND v.check_status = 'ok') AS cost_min,
+			(SELECT MAX(v.cost) FROM `" . DB_PREFIX . "gelato_variant` v WHERE v.base_id = b.base_id AND v.check_status = 'ok') AS cost_max,
+			(SELECT MAX(v.currency) FROM `" . DB_PREFIX . "gelato_variant` v WHERE v.base_id = b.base_id AND v.check_status = 'ok') AS currency
+			FROM `" . DB_PREFIX . "gelato_base` b
+			ORDER BY b.name ASC, b.base_id ASC
+			LIMIT " . max(0, $start) . "," . max(1, $limit));
+
+		return $query->rows;
+	}
+
+	/**
+	 * @return int
+	 */
+	public function getTotalBases(): int {
+		$query = $this->db->query("SELECT COUNT(*) AS total FROM `" . DB_PREFIX . "gelato_base`");
+
+		return (int)$query->row['total'];
+	}
+
+	/**
+	 * @param int $base_id
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function getBase(int $base_id): array {
+		$query = $this->db->query("SELECT * FROM `" . DB_PREFIX . "gelato_base` WHERE `base_id` = '" . (int)$base_id . "'");
+
+		return $query->row;
+	}
+
+	/**
+	 * @param array<string, mixed> $data  name, category, note, status
+	 *
+	 * @return int  base_id
+	 */
+	public function addBase(array $data): int {
+		$this->db->query("INSERT INTO `" . DB_PREFIX . "gelato_base` SET " . $this->baseFields($data) . ", `date_added` = NOW(), `date_modified` = NOW()");
+
+		return (int)$this->db->getLastId();
+	}
+
+	/**
+	 * @param int                  $base_id
+	 * @param array<string, mixed> $data
+	 *
+	 * @return void
+	 */
+	public function editBase(int $base_id, array $data): void {
+		$this->db->query("UPDATE `" . DB_PREFIX . "gelato_base` SET " . $this->baseFields($data) . ", `date_modified` = NOW() WHERE `base_id` = '" . (int)$base_id . "'");
+	}
+
+	/**
+	 * Delete a blank product with its variants and print areas.
+	 *
+	 * @param int $base_id
+	 *
+	 * @return void
+	 */
+	public function deleteBase(int $base_id): void {
+		foreach (self::TABLES as $table) {
+			$this->db->query("DELETE FROM `" . DB_PREFIX . $table . "` WHERE `base_id` = '" . (int)$base_id . "'");
+		}
+	}
+
+	/**
+	 * @param int $base_id
+	 *
+	 * @return array<int, array<string, mixed>>
+	 */
+	public function getVariants(int $base_id): array {
+		$query = $this->db->query("SELECT * FROM `" . DB_PREFIX . "gelato_variant` WHERE `base_id` = '" . (int)$base_id . "' ORDER BY `sort_order` ASC, `variant_id` ASC");
+
+		return $query->rows;
+	}
+
+	/**
+	 * @param int $variant_id
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function getVariant(int $variant_id): array {
+		$query = $this->db->query("SELECT * FROM `" . DB_PREFIX . "gelato_variant` WHERE `variant_id` = '" . (int)$variant_id . "'");
+
+		return $query->row;
+	}
+
+	/**
+	 * Add a Gelato product ID to a blank product, an ID already listed is ignored.
+	 *
+	 * @param int    $base_id
+	 * @param string $product_uid
+	 * @param int    $sort_order
+	 *
+	 * @return void
+	 */
+	public function addVariant(int $base_id, string $product_uid, int $sort_order = 0): void {
+		$this->db->query("INSERT IGNORE INTO `" . DB_PREFIX . "gelato_variant` SET `base_id` = '" . (int)$base_id . "', `product_uid` = '" . $this->db->escape($product_uid) . "', `attributes` = '', `sort_order` = '" . (int)$sort_order . "'");
+	}
+
+	/**
+	 * @param int    $base_id
+	 * @param int    $variant_id
+	 * @param string $label
+	 * @param int    $sort_order
+	 *
+	 * @return void
+	 */
+	public function editVariant(int $base_id, int $variant_id, string $label, int $sort_order): void {
+		$this->db->query("UPDATE `" . DB_PREFIX . "gelato_variant` SET `label` = '" . $this->db->escape($label) . "', `sort_order` = '" . (int)$sort_order . "' WHERE `variant_id` = '" . (int)$variant_id . "' AND `base_id` = '" . (int)$base_id . "'");
+	}
+
+	/**
+	 * Delete a variant and the print areas made for this variant only.
+	 *
+	 * @param int $base_id
+	 * @param int $variant_id
+	 *
+	 * @return void
+	 */
+	public function deleteVariant(int $base_id, int $variant_id): void {
+		$this->db->query("DELETE FROM `" . DB_PREFIX . "gelato_variant` WHERE `variant_id` = '" . (int)$variant_id . "' AND `base_id` = '" . (int)$base_id . "'");
+
+		if ($variant_id > 0) {
+			$this->db->query("DELETE FROM `" . DB_PREFIX . "gelato_base_area` WHERE `variant_id` = '" . (int)$variant_id . "' AND `base_id` = '" . (int)$base_id . "'");
+		}
+	}
+
+	/**
+	 * Store the result of a check with Gelato. Only the given fields are changed.
+	 *
+	 * @param int                  $variant_id
+	 * @param array<string, mixed> $data
+	 *
+	 * @return void
+	 */
+	public function saveCheck(int $variant_id, array $data): void {
+		$columns = ['label', 'attributes', 'weight', 'weight_unit', 'supported', 'check_status', 'message', 'cost', 'shipping', 'shipping_method', 'days_min', 'days_max', 'currency', 'fulfilment_country', 'quote_country'];
+
+		$fields = ["`date_checked` = NOW()"];
+
+		foreach ($columns as $column) {
+			if (!array_key_exists($column, $data)) {
+				continue;
+			}
+
+			if ($data[$column] === null) {
+				$fields[] = "`" . $column . "` = NULL";
+			} else {
+				$fields[] = "`" . $column . "` = '" . $this->db->escape((string)$data[$column]) . "'";
+			}
+		}
+
+		$this->db->query("UPDATE `" . DB_PREFIX . "gelato_variant` SET " . implode(', ', $fields) . " WHERE `variant_id` = '" . (int)$variant_id . "'");
+	}
+
+	/**
+	 * @param int $base_id
+	 *
+	 * @return array<int, array<string, mixed>>
+	 */
+	public function getAreas(int $base_id): array {
+		$query = $this->db->query("SELECT * FROM `" . DB_PREFIX . "gelato_base_area` WHERE `base_id` = '" . (int)$base_id . "' ORDER BY `sort_order` ASC, `area_id` ASC");
+
+		return $query->rows;
+	}
+
+	/**
+	 * Save the print areas of a blank product. Existing areas keep their ID, areas not in the list are removed.
+	 *
+	 * @param int                              $base_id
+	 * @param array<int, array<string, mixed>> $areas
+	 *
+	 * @return void
+	 */
+	public function saveAreas(int $base_id, array $areas): void {
+		$existing = array_map('intval', array_column($this->getAreas($base_id), 'area_id'));
+		$variants = array_map('intval', array_column($this->getVariants($base_id), 'variant_id'));
+
+		$kept = [];
+
+		foreach ($areas as $area) {
+			$variant_id = (int)($area['variant_id'] ?? 0);
+
+			// An area made for a variant which has just been removed goes with it
+			if ($variant_id && !in_array($variant_id, $variants, true)) {
+				continue;
+			}
+
+			$fields = "`variant_id` = '" . $variant_id . "',
+				`name` = '" . $this->db->escape((string)$area['name']) . "',
+				`file_type` = '" . $this->db->escape((string)$area['file_type']) . "',
+				`width_mm` = '" . (float)$area['width_mm'] . "',
+				`height_mm` = '" . (float)$area['height_mm'] . "',
+				`bleed_mm` = '" . (float)$area['bleed_mm'] . "',
+				`dpi` = '" . (int)$area['dpi'] . "',
+				`sort_order` = '" . (int)$area['sort_order'] . "'";
+
+			$area_id = (int)($area['area_id'] ?? 0);
+
+			if ($area_id && in_array($area_id, $existing, true)) {
+				$this->db->query("UPDATE `" . DB_PREFIX . "gelato_base_area` SET " . $fields . " WHERE `area_id` = '" . $area_id . "'");
+
+				$kept[] = $area_id;
+			} else {
+				$this->db->query("INSERT INTO `" . DB_PREFIX . "gelato_base_area` SET `base_id` = '" . (int)$base_id . "', " . $fields);
+			}
+		}
+
+		foreach (array_diff($existing, $kept) as $area_id) {
+			$this->db->query("DELETE FROM `" . DB_PREFIX . "gelato_base_area` WHERE `area_id` = '" . (int)$area_id . "'");
+		}
+	}
+
+	/**
+	 * @param array<string, mixed> $data
+	 *
+	 * @return string
+	 */
+	private function baseFields(array $data): string {
+		return "`name` = '" . $this->db->escape((string)$data['name']) . "',
+			`category` = '" . $this->db->escape((string)$data['category']) . "',
+			`note` = '" . $this->db->escape((string)$data['note']) . "',
+			`status` = '" . (int)!empty($data['status']) . "'";
+	}
+}

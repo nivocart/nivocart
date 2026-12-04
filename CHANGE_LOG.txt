@@ -8,6 +8,8 @@ NivoCart v2.X.X
 ---------------
 Release: TBA
 
+- Add optional Gelato Modification to connect to the Gelato API.
+
 
 NivoCart v2.6.1
 ---------------
