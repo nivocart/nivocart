@@ -3,14 +3,15 @@
  * Class ModelModificationGelato
  *
  * Database helpers for the Gelato modification: blank products, their variants (Gelato product IDs)
- * and their print areas.
+ * and their print areas. It also creates and removes all the tables of the modification, designs are
+ * handled by admin/model/modification/gelato_design.php
  *
  * Location: admin/model/modification/gelato.php
  *
  * @package NivoCart
  */
 class ModelModificationGelato extends Model {
-	private const TABLES = ['gelato_base', 'gelato_variant', 'gelato_base_area'];
+	private const TABLES = ['gelato_base', 'gelato_variant', 'gelato_base_area', 'gelato_design', 'gelato_design_element', 'gelato_option_map'];
 
 	/**
 	 * Check whether all tables of the modification exist.
@@ -84,6 +85,54 @@ class ModelModificationGelato extends Model {
 			`sort_order` int NOT NULL DEFAULT '0',
 			PRIMARY KEY (`area_id`),
 			KEY `base_id` (`base_id`)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+
+		$this->db->query("CREATE TABLE IF NOT EXISTS `" . DB_PREFIX . "gelato_design` (
+			`design_id` int NOT NULL AUTO_INCREMENT,
+			`base_id` int NOT NULL,
+			`name` varchar(255) NOT NULL,
+			`status` tinyint(1) NOT NULL DEFAULT '1',
+			`product_id` int NOT NULL DEFAULT '0',
+			`date_added` datetime NOT NULL,
+			`date_modified` datetime NOT NULL,
+			PRIMARY KEY (`design_id`),
+			KEY `base_id` (`base_id`)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+
+		$this->db->query("CREATE TABLE IF NOT EXISTS `" . DB_PREFIX . "gelato_design_element` (
+			`element_id` int NOT NULL AUTO_INCREMENT,
+			`design_id` int NOT NULL,
+			`area_id` int NOT NULL,
+			`type` varchar(16) NOT NULL,
+			`label` varchar(255) NOT NULL DEFAULT '',
+			`x` decimal(8,2) NOT NULL DEFAULT '0.00',
+			`y` decimal(8,2) NOT NULL DEFAULT '0.00',
+			`width` decimal(8,2) NOT NULL,
+			`height` decimal(8,2) NOT NULL,
+			`image` varchar(255) NOT NULL DEFAULT '',
+			`default_text` varchar(768) NOT NULL DEFAULT '',
+			`font` varchar(32) NOT NULL DEFAULT '',
+			`colour` varchar(7) NOT NULL DEFAULT '',
+			`align` varchar(8) NOT NULL DEFAULT 'center',
+			`max_length` int NOT NULL DEFAULT '20',
+			`customer_text` tinyint(1) NOT NULL DEFAULT '0',
+			`customer_font` tinyint(1) NOT NULL DEFAULT '0',
+			`customer_colour` tinyint(1) NOT NULL DEFAULT '0',
+			`required` tinyint(1) NOT NULL DEFAULT '0',
+			`sort_order` int NOT NULL DEFAULT '0',
+			PRIMARY KEY (`element_id`),
+			KEY `design_id` (`design_id`),
+			KEY `area_id` (`area_id`)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+
+		$this->db->query("CREATE TABLE IF NOT EXISTS `" . DB_PREFIX . "gelato_option_map` (
+			`variant_id` int NOT NULL,
+			`base_id` int NOT NULL,
+			`option_id` int NOT NULL,
+			`option_value_id` int NOT NULL,
+			PRIMARY KEY (`variant_id`),
+			KEY `base_id` (`base_id`),
+			KEY `option_value_id` (`option_value_id`)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
 		$this->load->model('setting/setting');
@@ -182,14 +231,14 @@ class ModelModificationGelato extends Model {
 	}
 
 	/**
-	 * Delete a blank product with its variants and print areas.
+	 * Delete a blank product with its variants and print areas. The page does not allow this while designs use it.
 	 *
 	 * @param int $base_id
 	 *
 	 * @return void
 	 */
 	public function deleteBase(int $base_id): void {
-		foreach (self::TABLES as $table) {
+		foreach (['gelato_option_map', 'gelato_base_area', 'gelato_variant', 'gelato_base'] as $table) {
 			$this->db->query("DELETE FROM `" . DB_PREFIX . $table . "` WHERE `base_id` = '" . (int)$base_id . "'");
 		}
 	}
@@ -253,6 +302,7 @@ class ModelModificationGelato extends Model {
 		$this->db->query("DELETE FROM `" . DB_PREFIX . "gelato_variant` WHERE `variant_id` = '" . (int)$variant_id . "' AND `base_id` = '" . (int)$base_id . "'");
 
 		if ($variant_id > 0) {
+			$this->db->query("DELETE FROM `" . DB_PREFIX . "gelato_option_map` WHERE `variant_id` = '" . (int)$variant_id . "' AND `base_id` = '" . (int)$base_id . "'");
 			$this->db->query("DELETE FROM `" . DB_PREFIX . "gelato_base_area` WHERE `variant_id` = '" . (int)$variant_id . "' AND `base_id` = '" . (int)$base_id . "'");
 		}
 	}

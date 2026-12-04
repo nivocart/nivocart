@@ -22,6 +22,7 @@
     <div class="content">
       <div id="tabs" class="htabs">
         <a href="#tab-products"><?php echo $tab_products; ?></a>
+        <a href="#tab-designs"><?php echo $tab_designs; ?></a>
         <a href="#tab-settings"><?php echo $tab_settings; ?></a>
       </div>
       <div id="tab-products">
@@ -34,7 +35,7 @@
           <table class="list">
             <thead>
               <tr>
-                <td width="1" class="center"><input type="checkbox" onclick="$('input[name*=\'selected\']').prop('checked', this.checked);" id="check-all" class="checkbox" />
+                <td width="1" class="center"><input type="checkbox" onclick="$('#form-list input[name*=\'selected\']').prop('checked', this.checked);" id="check-all" class="checkbox" />
                   <label for="check-all"><span></span></label></td>
                 <td class="left"><?php echo $column_name; ?></td>
                 <td class="left"><?php echo $column_category; ?></td>
@@ -73,6 +74,71 @@
           </table>
         </form>
         <div class="pagination"><?php echo $pagination; ?></div>
+      </div>
+      <div id="tab-designs">
+        <div class="tooltip"><?php echo $text_designs_info; ?></div>
+        <p>
+          <a href="<?php echo $add_design; ?>" class="button button-align ripple"><i class="fa fa-plus"></i> &nbsp; <?php echo $button_add_design; ?></a>
+          <a id="button-design-delete" class="button-delete button-align ripple"><?php echo $button_delete; ?></a>
+        </p>
+        <form action="<?php echo $delete_design; ?>" method="post" enctype="multipart/form-data" id="form-designs">
+          <table class="list">
+            <thead>
+              <tr>
+                <td width="1" class="center"><input type="checkbox" onclick="$('#form-designs input[name*=\'selected\']').prop('checked', this.checked);" id="check-designs" class="checkbox" />
+                  <label for="check-designs"><span></span></label></td>
+                <td class="left"><?php echo $column_name; ?></td>
+                <td class="left"><?php echo $column_blank; ?></td>
+                <td class="center"><?php echo $column_elements; ?></td>
+                <td class="center"><?php echo $column_product; ?></td>
+                <td class="center"><?php echo $column_status; ?></td>
+                <td class="right"><?php echo $column_action; ?></td>
+              </tr>
+            </thead>
+            <tbody>
+            <?php if ($designs) { ?>
+              <?php foreach ($designs as $design) { ?>
+              <tr>
+                <td class="center"><input type="checkbox" name="selected[]" value="<?php echo $design['design_id']; ?>" id="design-<?php echo $design['design_id']; ?>" class="checkbox" />
+                  <label for="design-<?php echo $design['design_id']; ?>"><span></span></label></td>
+                <td class="left"><?php echo $design['name']; ?></td>
+                <td class="left"><?php echo $design['blank']; ?></td>
+                <td class="center"><?php echo $design['elements']; ?></td>
+                <td class="center"><?php if ($design['product_url']) { ?>
+                  <a href="<?php echo $design['product_url']; ?>" class="<?php echo $design['product_status'] ? 'enabled' : 'disabled'; ?>"><?php echo $design['product']; ?></a>
+                <?php } else { ?>
+                  <?php echo $text_not_made; ?>
+                <?php } ?></td>
+                <td class="center"><?php if ($design['status']) { ?>
+                  <span class="enabled"><?php echo $text_enabled; ?></span>
+                <?php } else { ?>
+                  <span class="disabled"><?php echo $text_disabled; ?></span>
+                <?php } ?></td>
+                <td class="right"><a href="<?php echo $design['edit']; ?>" class="button ripple"><?php echo $text_edit; ?></a></td>
+              </tr>
+              <?php } ?>
+            <?php } else { ?>
+              <tr>
+                <td class="center" colspan="7"><?php echo $text_no_designs; ?></td>
+              </tr>
+            <?php } ?>
+            </tbody>
+          </table>
+        </form>
+        <div class="pagination"><?php echo $design_pagination; ?></div>
+        <?php if ($blanks) { ?>
+        <div class="attention"><?php echo $text_example_info; ?></div>
+        <form action="<?php echo $example; ?>" method="post" enctype="multipart/form-data" id="form-example">
+          <p>
+            <select name="base_id">
+            <?php foreach ($blanks as $blank) { ?>
+              <option value="<?php echo $blank['base_id']; ?>"><?php echo $blank['name']; ?></option>
+            <?php } ?>
+            </select>
+            <a onclick="$('#form-example').submit();" class="button button-align ripple"><i class="fa fa-magic"></i> &nbsp; <?php echo $button_example; ?></a>
+          </p>
+        </form>
+        <?php } ?>
       </div>
       <div id="tab-settings">
         <div class="tooltip"><?php echo $text_settings_info; ?></div>
@@ -168,6 +234,10 @@
 <script type="text/javascript"><!--
 $('#tabs a').tabs();
 
+<?php if ($open_designs) { ?>
+$('#tabs a[href="#tab-designs"]').trigger('click');
+<?php } ?>
+
 <?php if ($settings_error) { ?>
 $('#tabs a[href="#tab-settings"]').trigger('click');
 <?php } ?>
@@ -175,7 +245,7 @@ $('#tabs a[href="#tab-settings"]').trigger('click');
 
 <script type="text/javascript"><!--
 $('#button-gelato-delete').on('click', function() {
-  if (!$('input[name="selected[]"]:checked').length) {
+  if (!$('#form-list input[name="selected[]"]:checked').length) {
     return;
   }
 
@@ -192,6 +262,30 @@ $('#button-gelato-delete').on('click', function() {
     buttons: {
       confirm: function() {
         $('#form-list').submit();
+      },
+      cancel: function() {}
+    }
+  });
+});
+
+$('#button-design-delete').on('click', function() {
+  if (!$('#form-designs input[name="selected[]"]:checked').length) {
+    return;
+  }
+
+  $.confirm({
+    title: <?php echo json_encode($button_delete_design_title); ?>,
+    content: <?php echo json_encode($text_confirm_delete_design); ?>,
+    icon: 'fa fa-question-circle',
+    theme: 'light',
+    useBootstrap: false,
+    boxWidth: 580,
+    animation: 'zoom',
+    closeAnimation: 'scale',
+    opacity: 0.1,
+    buttons: {
+      confirm: function() {
+        $('#form-designs').submit();
       },
       cancel: function() {}
     }

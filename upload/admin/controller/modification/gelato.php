@@ -3,8 +3,9 @@
  * Class ControllerModificationGelato
  *
  * Optional modification: Gelato print on demand.
- * Settings, blank products (Gelato product IDs, price checks, print areas) and the install / uninstall of
- * its own database tables. Nothing here depends on the kind of product.
+ * Settings, blank products (Gelato product IDs, price checks, print areas), designs (artwork, text and photo
+ * places, proofs, shop products) and the install / uninstall of its own database tables.
+ * Nothing here depends on the kind of product.
  *
  * Location: admin/controller/modification/gelato.php
  *
@@ -18,7 +19,7 @@ class ControllerModificationGelato extends Controller {
 	private const MAX_VARIANTS = 250;
 
 	/**
-	 * Blank products list and settings.
+	 * Blank products list, designs list and settings.
 	 *
 	 * @return void
 	 */
@@ -63,8 +64,12 @@ class ControllerModificationGelato extends Controller {
 			$this->redirect($this->link('modification/gelato'));
 		}
 
+		$this->load->model('modification/gelato_design');
+
 		$this->loadTexts([
-			'tab_products', 'tab_settings', 'text_info', 'text_settings_info', 'text_no_results', 'text_yes', 'text_no',
+			'tab_products', 'tab_designs', 'tab_settings', 'text_designs_info', 'text_no_designs', 'text_example_info',
+			'text_confirm_delete_design', 'text_select', 'text_not_made', 'column_blank', 'column_elements',
+			'column_product', 'button_add_design', 'button_example', 'button_delete_design_title', 'text_info', 'text_settings_info', 'text_no_results', 'text_yes', 'text_no',
 			'text_enabled', 'text_disabled', 'text_edit', 'text_confirm_delete', 'text_key_saved', 'text_key_missing',
 			'text_draft', 'text_order', 'text_days', 'column_name', 'column_category', 'column_variants', 'column_areas',
 			'column_price', 'column_status', 'column_action', 'entry_api_key', 'entry_api_key_remove', 'entry_test',
@@ -141,6 +146,50 @@ class ControllerModificationGelato extends Controller {
 
 		$this->data['pagination'] = $pagination->render();
 
+		// Designs
+		$design_page = max(1, (int)($this->request->get['dpage'] ?? 1));
+
+		$this->data['designs'] = [];
+
+		foreach ($this->model_modification_gelato_design->getDesigns(($design_page - 1) * $limit, $limit) as $result) {
+			$product = '';
+			$product_url = '';
+
+			if ($result['shop_product_id']) {
+				$product = $result['product_status'] ? $this->language->get('text_enabled') : $this->language->get('text_disabled');
+				$product_url = $this->link('catalog/product/update', '&product_id=' . (int)$result['shop_product_id']);
+			}
+
+			$this->data['designs'][] = [
+				'design_id'      => (int)$result['design_id'],
+				'name'           => $result['name'],
+				'blank'          => $result['base_name'],
+				'elements'       => (int)$result['element_total'],
+				'product'        => $product,
+				'product_status' => (int)$result['product_status'],
+				'product_url'    => $product_url,
+				'status'         => (int)$result['status'],
+				'edit'           => $this->link('modification/gelato/designEdit', '&design_id=' . (int)$result['design_id'])
+			];
+		}
+
+		$design_pagination = new Pagination();
+		$design_pagination->total = $this->model_modification_gelato_design->getTotalDesigns();
+		$design_pagination->page = $design_page;
+		$design_pagination->limit = $limit;
+		$design_pagination->text = $this->language->get('text_pagination');
+		$design_pagination->url = $this->link('modification/gelato', '&tab=designs&dpage={page}');
+
+		$this->data['design_pagination'] = $design_pagination->render();
+
+		$this->data['blanks'] = $this->model_modification_gelato->getBases(0, 1000);
+
+		$this->data['open_designs'] = (($this->request->get['tab'] ?? '') === 'designs');
+
+		$this->data['add_design'] = $this->link('modification/gelato/designAdd');
+		$this->data['delete_design'] = $this->link('modification/gelato/designDelete');
+		$this->data['example'] = $this->link('modification/gelato/designExample');
+
 		$this->data['action'] = $this->link('modification/gelato');
 		$this->data['add'] = $this->link('modification/gelato/add');
 		$this->data['delete'] = $this->link('modification/gelato/delete');
@@ -188,11 +237,29 @@ class ControllerModificationGelato extends Controller {
 			if (!$this->user->hasPermission('modify', 'modification/' . $this->name)) {
 				$this->session->data['error'] = $this->language->get('error_permission');
 			} elseif (!empty($this->request->post['selected']) && is_array($this->request->post['selected'])) {
+				$this->load->model('modification/gelato_design');
+
+				$used = 0;
+				$deleted = 0;
+
 				foreach ($this->request->post['selected'] as $base_id) {
-					$this->model_modification_gelato->deleteBase((int)$base_id);
+					// A blank product with designs stays until its designs are gone
+					if ($this->model_modification_gelato_design->getTotalDesignsByBase((int)$base_id)) {
+						$used++;
+					} else {
+						$this->model_modification_gelato->deleteBase((int)$base_id);
+
+						$deleted++;
+					}
 				}
 
-				$this->session->data['success'] = $this->language->get('text_success_delete');
+				if ($used) {
+					$this->session->data['error'] = sprintf($this->language->get('error_blank_used'), $used);
+				}
+
+				if ($deleted) {
+					$this->session->data['success'] = $this->language->get('text_success_delete');
+				}
 			}
 		}
 
@@ -414,6 +481,1178 @@ class ControllerModificationGelato extends Controller {
 	}
 
 	/**
+	 * New design.
+	 *
+	 * @return void
+	 */
+	public function designAdd(): void {
+		$this->designForm(0);
+	}
+
+	/**
+	 * Change a design.
+	 *
+	 * @return void
+	 */
+	public function designEdit(): void {
+		$design_id = (int)($this->request->get['design_id'] ?? 0);
+
+		if (!$design_id) {
+			$this->redirect($this->designList());
+		}
+
+		$this->designForm($design_id);
+	}
+
+	/**
+	 * Delete the ticked designs. Shop products and image files are kept.
+	 *
+	 * @return void
+	 */
+	public function designDelete(): void {
+		$this->loadDesigns();
+
+		if ($this->request->server['REQUEST_METHOD'] === 'POST') {
+			if (!$this->user->hasPermission('modify', 'modification/' . $this->name)) {
+				$this->session->data['error'] = $this->language->get('error_permission');
+			} elseif (!empty($this->request->post['selected']) && is_array($this->request->post['selected'])) {
+				foreach ($this->request->post['selected'] as $design_id) {
+					$this->model_modification_gelato_design->deleteDesign((int)$design_id);
+				}
+
+				$this->session->data['success'] = $this->language->get('text_success_design_delete');
+			}
+		}
+
+		$this->redirect($this->designList());
+	}
+
+	/**
+	 * Make a design with stand-in artwork, a photo place and two text lines, to try things out
+	 * before the real artwork is ready.
+	 *
+	 * @return void
+	 */
+	public function designExample(): void {
+		$this->loadDesigns();
+
+		if ($this->request->server['REQUEST_METHOD'] !== 'POST') {
+			$this->redirect($this->designList());
+		}
+
+		if (!$this->user->hasPermission('modify', 'modification/' . $this->name)) {
+			$this->session->data['error'] = $this->language->get('error_permission');
+
+			$this->redirect($this->designList());
+		}
+
+		$base = $this->model_modification_gelato->getBase((int)($this->request->post['base_id'] ?? 0));
+
+		$areas = $base ? $this->generalAreas((int)$base['base_id']) : [];
+
+		if (!$areas) {
+			$this->session->data['error'] = $this->language->get('error_example_area');
+
+			$this->redirect($this->designList());
+		}
+
+		$area = reset($areas);
+
+		try {
+			$renderer = $this->renderer();
+
+			$image = 'data/gelato/placeholder-artwork.png';
+
+			if (!is_file(DIR_IMAGE . $image)) {
+				$this->saveImage($image, $renderer->png($renderer->placeholderArtwork()));
+			}
+		} catch (\RuntimeException $e) {
+			$this->session->data['error'] = $e->getMessage();
+
+			$this->redirect($this->designList());
+		}
+
+		// Laid out for a 200 x 96 mm mug, and stretched to the size of the print area
+		$scale_x = (float)$area['width_mm'] / 200;
+		$scale_y = (float)$area['height_mm'] / 96;
+
+		$examples = [
+			['type' => 'art', 'box' => [92, 5, 98, 16], 'label' => $this->language->get('text_example_art'), 'image' => $image],
+			['type' => 'photo', 'box' => [10, 8, 70, 80], 'label' => $this->language->get('text_example_photo'), 'required' => 1],
+			['type' => 'text', 'box' => [92, 26, 98, 28], 'label' => $this->language->get('text_example_name'), 'default_text' => 'Buddy', 'font' => 'lilitaone', 'colour' => '#1f2f6b', 'max_length' => 14, 'customer_text' => 1, 'customer_font' => 1, 'customer_colour' => 1, 'required' => 1],
+			['type' => 'text', 'box' => [92, 62, 98, 11], 'label' => $this->language->get('text_example_line'), 'default_text' => 'My best friend', 'font' => 'patrickhand', 'colour' => '#b3202a', 'max_length' => 30, 'customer_text' => 1]
+		];
+
+		$elements = [];
+
+		foreach ($examples as $number => $example) {
+			[$x, $y, $width, $height] = $example['box'];
+
+			unset($example['box']);
+
+			$example['label'] = htmlspecialchars($example['label'], ENT_QUOTES, 'UTF-8');
+
+			$elements[] = array_merge($example, [
+				'area_id'    => (int)$area['area_id'],
+				'x'          => round($x * $scale_x, 2),
+				'y'          => round($y * $scale_y, 2),
+				'width'      => round($width * $scale_x, 2),
+				'height'     => round($height * $scale_y, 2),
+				'align'      => 'center',
+				'sort_order' => $number + 1
+			]);
+		}
+
+		$design_id = $this->model_modification_gelato_design->addDesign([
+			'base_id' => (int)$base['base_id'],
+			'name'    => htmlspecialchars($this->language->get('text_example_design'), ENT_QUOTES, 'UTF-8'),
+			'status'  => 1
+		]);
+
+		$this->model_modification_gelato_design->saveElements($design_id, $elements);
+
+		$this->session->data['success'] = $this->language->get('text_success_example');
+
+		$this->redirect($this->link('modification/gelato/designEdit', '&design_id=' . $design_id));
+	}
+
+	/**
+	 * Ajax: draw the proof of every print area from the values now in the form.
+	 *
+	 * @return void
+	 */
+	public function designProof(): void {
+		$this->loadDesigns();
+
+		if (($this->request->server['REQUEST_METHOD'] !== 'POST') || !$this->user->hasPermission('access', 'modification/' . $this->name)) {
+			$this->json(['error' => $this->language->get('error_permission')]);
+
+			return;
+		}
+
+		$areas = $this->generalAreas((int)($this->request->post['base_id'] ?? 0));
+
+		$elements = $this->postedElements();
+
+		$json = ['areas' => [], 'errors' => []];
+
+		foreach ($areas as $area_id => $area) {
+			$drawn = [];
+
+			foreach ($elements as $element) {
+				if ((int)$element['area_id'] !== $area_id) {
+					continue;
+				}
+
+				$message = $this->elementError($element, false);
+
+				if ($message) {
+					$json['errors'][] = sprintf($this->language->get('error_element_row'), $this->decode($area['name']), $this->language->get('text_type_' . $element['type']), $message);
+				} else {
+					$drawn[] = $element;
+				}
+			}
+
+			try {
+				$renderer = $this->renderer();
+
+				$picture = $renderer->render($area, $this->drawable($drawn), [
+					'dpi'         => $this->proofDpi($area),
+					'proof'       => true,
+					'photo_label' => $this->language->get('text_photo_place')
+				]);
+
+				$json['areas'][$area_id] = 'data:image/png;base64,' . base64_encode($renderer->png($picture));
+			} catch (\RuntimeException $e) {
+				$json['errors'][] = $this->decode($area['name']) . ': ' . $e->getMessage();
+			}
+		}
+
+		$this->json($json);
+	}
+
+	/**
+	 * Download the print file of one print area of a saved design. Photo places stay empty.
+	 *
+	 * @return void
+	 */
+	public function designPrintFile(): void {
+		$this->loadDesigns();
+
+		$design = $this->model_modification_gelato_design->getDesign((int)($this->request->get['design_id'] ?? 0));
+
+		if (!$design) {
+			$this->redirect($this->designList());
+		}
+
+		$areas = $this->generalAreas((int)$design['base_id']);
+		$area_id = (int)($this->request->get['area_id'] ?? 0);
+
+		if (!isset($areas[$area_id])) {
+			$this->redirect($this->link('modification/gelato/designEdit', '&design_id=' . (int)$design['design_id']));
+		}
+
+		$elements = [];
+
+		foreach ($this->model_modification_gelato_design->getElements((int)$design['design_id']) as $element) {
+			if ((int)$element['area_id'] === $area_id) {
+				$elements[] = $element;
+			}
+		}
+
+		try {
+			$this->checkArtwork($elements);
+
+			$renderer = $this->renderer();
+
+			$file = $renderer->png($renderer->render($areas[$area_id], $this->drawable($elements, false)));
+		} catch (\RuntimeException $e) {
+			$this->session->data['error'] = $e->getMessage();
+
+			$this->redirect($this->link('modification/gelato/designEdit', '&design_id=' . (int)$design['design_id']));
+		}
+
+		$this->response->addHeader('Content-Type: image/png');
+		$this->response->addHeader('Content-Disposition: attachment; filename="gelato-design-' . (int)$design['design_id'] . '-' . $areas[$area_id]['file_type'] . '.png"');
+		$this->response->setOutput($file);
+	}
+
+	/**
+	 * Make a shop product from a saved design. The product is created disabled.
+	 *
+	 * @return void
+	 */
+	public function designProduct(): void {
+		$this->loadDesigns();
+
+		$design = $this->model_modification_gelato_design->getDesign((int)($this->request->get['design_id'] ?? 0));
+
+		if (!$design) {
+			$this->redirect($this->designList());
+		}
+
+		$design_id = (int)$design['design_id'];
+		$back = $this->link('modification/gelato/designEdit', '&design_id=' . $design_id);
+
+		if ($design['product_id'] && $this->model_modification_gelato_design->productExists((int)$design['product_id'])) {
+			$this->session->data['error'] = $this->language->get('error_product_exists');
+
+			$this->redirect($back);
+		}
+
+		$base = $this->model_modification_gelato->getBase((int)$design['base_id']);
+		$areas = $this->generalAreas((int)$design['base_id']);
+		$elements = $this->model_modification_gelato_design->getElements($design_id);
+
+		if (!$base || !$areas || !$elements) {
+			$this->session->data['error'] = $this->language->get('error_product_empty');
+
+			$this->redirect($back);
+		}
+
+		$variants = [];
+
+		foreach ($this->model_modification_gelato->getVariants((int)$base['base_id']) as $variant) {
+			if ($variant['check_status'] === 'ok') {
+				$variants[(int)$variant['variant_id']] = $variant;
+			}
+		}
+
+		if (!$variants) {
+			$this->session->data['error'] = $this->language->get('error_product_variants');
+
+			$this->redirect($back);
+		}
+
+		$this->document->setTitle($this->language->get('heading_title'));
+
+		$option_id = $this->model_modification_gelato_design->getOptionId((int)$base['base_id']);
+
+		if (($this->request->server['REQUEST_METHOD'] === 'POST') && $this->validateProduct($variants, $option_id)) {
+			try {
+				$product_id = $this->createProduct($design, $areas, $elements, $variants, $option_id);
+
+				$this->session->data['success'] = $this->language->get('text_success_product');
+
+				$this->redirect($this->link('catalog/product/update', '&product_id=' . $product_id));
+			} catch (\RuntimeException $e) {
+				$this->error['warning'] = $e->getMessage();
+			}
+		}
+
+		$this->loadTexts([
+			'text_product_title', 'text_product_info', 'text_default_store', 'text_none', 'column_include',
+			'column_label', 'column_cost', 'column_delivery', 'column_selling_price', 'entry_product_name',
+			'entry_model', 'entry_categories', 'entry_tax_class', 'entry_description', 'entry_option_name',
+			'entry_variants', 'help_product_name', 'help_model', 'help_categories', 'help_tax_class',
+			'help_description', 'help_option_name', 'help_option_existing', 'help_variants', 'button_create_product',
+			'button_cancel'
+		]);
+
+		$this->flash();
+
+		foreach (['product_name', 'model', 'option_name', 'variants'] as $key) {
+			$this->data['error_' . $key] = $this->error[$key] ?? '';
+		}
+
+		$this->data['error_price'] = $this->error['price'] ?? [];
+
+		$posted = ($this->request->server['REQUEST_METHOD'] === 'POST');
+
+		$this->data['product_name'] = $posted ? $this->posted('product_name') : $design['name'];
+		$this->data['model'] = $posted ? $this->posted('model') : 'GEL-' . $design_id;
+		$this->data['description'] = $posted ? $this->posted('description') : '';
+		$this->data['tax_class_id'] = $posted ? (int)$this->posted('tax_class_id') : 0;
+		$this->data['option_name'] = $posted ? $this->posted('option_name') : htmlspecialchars($this->language->get('text_default_option'), ENT_QUOTES, 'UTF-8');
+		$this->data['existing_option'] = $option_id ? $this->model_modification_gelato_design->getOptionName($option_id) : '';
+		$this->data['categories_selected'] = $posted ? array_map('intval', (array)($this->request->post['category'] ?? [])) : [];
+
+		$currency = (string)$this->config->get('config_currency');
+
+		$this->data['currency'] = $currency;
+
+		$this->data['variants'] = [];
+
+		foreach ($variants as $variant_id => $variant) {
+			$typed = $this->request->post['variant'][$variant_id] ?? [];
+
+			$delivery = '';
+
+			if ($variant['shipping'] !== null) {
+				$delivery = $this->money($this->shopAmount($variant['shipping'], $variant['currency']));
+			}
+
+			$this->data['variants'][] = [
+				'variant_id' => $variant_id,
+				'label'      => $variant['label'] ?: $variant['product_uid'],
+				'cost'       => $this->money($this->shopAmount($variant['cost'], $variant['currency'])),
+				'delivery'   => $delivery,
+				'include'    => $posted ? !empty($typed['include']) : true,
+				'price'      => $posted ? (string)($typed['price'] ?? '') : ''
+			];
+		}
+
+		$this->load->model('catalog/category');
+		$this->load->model('localisation/tax_class');
+
+		$this->data['categories'] = $this->model_catalog_category->getCategories();
+		$this->data['tax_classes'] = $this->model_localisation_tax_class->getTaxClasses();
+
+		$this->data['preview'] = '';
+
+		try {
+			$renderer = $this->renderer();
+
+			$area = $this->firstDrawnArea($areas, $elements);
+
+			$picture = $renderer->productImage($area, $this->drawable($this->areaElements($elements, (int)$area['area_id'])), $this->language->get('text_photo_place'), 300);
+
+			$this->data['preview'] = 'data:image/png;base64,' . base64_encode($renderer->png($picture));
+		} catch (\RuntimeException $e) {
+			$this->data['error_warning'] = $e->getMessage();
+		}
+
+		$this->data['entry_preview'] = $this->language->get('entry_preview');
+		$this->data['action'] = $this->link('modification/gelato/designProduct', '&design_id=' . $design_id);
+		$this->data['cancel'] = $back;
+
+		$this->output('modification/gelato_product.tpl');
+	}
+
+	/**
+	 * Add and edit page of a design.
+	 *
+	 * @param int $design_id  0 for a new one
+	 *
+	 * @return void
+	 */
+	private function designForm(int $design_id): void {
+		$this->loadDesigns();
+
+		$design = [];
+
+		if ($design_id) {
+			$design = $this->model_modification_gelato_design->getDesign($design_id);
+
+			if (!$design) {
+				$this->redirect($this->designList());
+			}
+		}
+
+		$bases = $this->model_modification_gelato->getBases(0, 1000);
+
+		if (!$bases) {
+			$this->session->data['error'] = $this->language->get('error_no_blank');
+
+			$this->redirect($this->designList());
+		}
+
+		// The blank product is chosen once, it decides the print areas
+		if ($design) {
+			$base_id = (int)$design['base_id'];
+		} else {
+			$base_id = (int)($this->request->post['base_id'] ?? $this->request->get['base_id'] ?? 0);
+
+			if (!$base_id && count($bases) === 1) {
+				$base_id = (int)$bases[0]['base_id'];
+			}
+		}
+
+		$base = $base_id ? $this->model_modification_gelato->getBase($base_id) : [];
+
+		if (!$base) {
+			$base_id = 0;
+		}
+
+		$areas = $base_id ? $this->generalAreas($base_id) : [];
+
+		$this->document->setTitle($this->language->get('heading_title'));
+
+		if (($this->request->server['REQUEST_METHOD'] === 'POST') && $this->validateDesign($base_id, $areas)) {
+			$data = [
+				'base_id' => $base_id,
+				'name'    => $this->posted('name'),
+				'status'  => (int)$this->posted('status')
+			];
+
+			if ($design_id) {
+				$this->model_modification_gelato_design->editDesign($design_id, $data);
+			} else {
+				$design_id = $this->model_modification_gelato_design->addDesign($data);
+			}
+
+			$this->model_modification_gelato_design->saveElements($design_id, $this->postedElements());
+
+			$this->session->data['success'] = $this->language->get('text_success_design');
+
+			if (!empty($this->request->post['apply'])) {
+				$this->redirect($this->link('modification/gelato/designEdit', '&design_id=' . $design_id));
+			}
+
+			$this->redirect($this->designList());
+		}
+
+		$this->loadTexts([
+			'tab_general', 'tab_layout', 'text_design_add', 'text_design_edit', 'text_layout_info', 'text_yes', 'text_no',
+			'text_select', 'text_choose_blank', 'text_no_elements', 'text_no_areas_design', 'text_area_size', 'text_bleed', 'text_proof',
+			'text_proof_info', 'text_type_art', 'text_type_text', 'text_type_photo', 'text_label', 'text_default_text',
+			'text_font', 'text_colour', 'text_align', 'text_left', 'text_center', 'text_right', 'text_max_length',
+			'text_customer_text', 'text_required', 'text_customer_font', 'text_customer_colour', 'text_image_manager',
+			'column_layer', 'column_type', 'column_position', 'column_content', 'column_customer', 'column_action',
+			'entry_name', 'entry_blank', 'entry_status', 'help_design_name', 'help_blank', 'help_design_status',
+			'button_add_art', 'button_add_text', 'button_add_photo', 'button_proof', 'button_print_file',
+			'button_create_product', 'button_view_product', 'button_remove', 'button_save', 'button_apply',
+			'button_cancel'
+		]);
+
+		$this->flash();
+
+		$this->data['error_name'] = $this->error['name'] ?? '';
+		$this->data['error_blank'] = $this->error['blank'] ?? '';
+		$this->data['error_elements'] = $this->error['elements'] ?? [];
+
+		$this->data['error_tab'] = isset($this->error['elements']) ? '#tab-layout' : '';
+
+		if (isset($this->error['name']) || isset($this->error['blank'])) {
+			$this->data['error_tab'] = '#tab-general';
+		}
+
+		$posted = ($this->request->server['REQUEST_METHOD'] === 'POST');
+
+		$this->data['name'] = $posted ? $this->posted('name') : (string)($design['name'] ?? '');
+		$this->data['status'] = $posted ? (int)$this->posted('status') : (int)($design['status'] ?? 1);
+		$this->data['design_id'] = $design_id;
+		$this->data['base_id'] = $base_id;
+		$this->data['base_name'] = $base['name'] ?? '';
+		$this->data['bases'] = $bases;
+
+		$this->load->model('tool/image');
+
+		$no_image = $this->model_tool_image->resize('no_image.jpg', 100, 100);
+
+		$this->data['no_image'] = $no_image;
+
+		if ($posted) {
+			$elements = $this->postedElements();
+		} else {
+			$elements = $design_id ? $this->model_modification_gelato_design->getElements($design_id) : [];
+		}
+
+		$rows = [];
+
+		foreach ($elements as $row => $element) {
+			$thumb = $no_image;
+
+			if ($element['type'] === 'art' && $this->imageFile((string)$element['image'])) {
+				$thumb = $this->model_tool_image->resize($this->decode((string)$element['image']), 100, 100) ?: $no_image;
+			}
+
+			foreach (['x', 'y', 'width', 'height'] as $key) {
+				$element[$key] = $this->trimNumber((string)$element[$key]);
+			}
+
+			$element['thumb'] = $thumb;
+
+			$rows[(int)$element['area_id']][$row] = $element;
+		}
+
+		$this->data['areas'] = [];
+
+		foreach ($areas as $area_id => $area) {
+			$this->data['areas'][] = [
+				'area_id'    => $area_id,
+				'name'       => $area['name'],
+				'width'      => $this->trimNumber((string)$area['width_mm']),
+				'height'     => $this->trimNumber((string)$area['height_mm']),
+				'bleed'      => (float)$area['bleed_mm'] ? $this->trimNumber((string)$area['bleed_mm']) : '',
+				'elements'   => $rows[$area_id] ?? [],
+				'print_file' => $design_id ? $this->link('modification/gelato/designPrintFile', '&design_id=' . $design_id . '&area_id=' . $area_id) : ''
+			];
+		}
+
+		$this->data['element_row_count'] = $elements ? max(array_keys($elements)) + 1 : 0;
+
+		$this->data['fonts'] = [];
+
+		require_once DIR_SYSTEM . 'dropship/gelato_render.php';
+
+		foreach (GelatoRender::FONTS as $key => $font) {
+			$this->data['fonts'][$key] = $font['name'];
+		}
+
+		$this->data['product_url'] = '';
+		$this->data['create_url'] = '';
+
+		if ($design_id) {
+			if ($design['product_id'] && $this->model_modification_gelato_design->productExists((int)$design['product_id'])) {
+				$this->data['product_url'] = $this->link('catalog/product/update', '&product_id=' . (int)$design['product_id']);
+			} else {
+				$this->data['create_url'] = $this->link('modification/gelato/designProduct', '&design_id=' . $design_id);
+			}
+		}
+
+		$this->data['form_title'] = $design_id ? $this->language->get('text_design_edit') : $this->language->get('text_design_add');
+
+		$this->data['action'] = $design_id ? $this->link('modification/gelato/designEdit', '&design_id=' . $design_id) : $this->link('modification/gelato/designAdd');
+		$this->data['blank_url'] = $this->link('modification/gelato/designAdd');
+		$this->data['cancel'] = $this->designList();
+		$this->data['token'] = $this->session->data['token'];
+
+		$this->output('modification/gelato_design.tpl');
+	}
+
+	/**
+	 * Load what every design page needs.
+	 *
+	 * @return void
+	 */
+	private function loadDesigns(): void {
+		$this->language->load('modification/' . $this->name);
+
+		$this->load->model('modification/gelato');
+
+		if (!$this->model_modification_gelato->tablesExist()) {
+			$this->redirect($this->link('modification/gelato'));
+		}
+
+		$this->load->model('modification/gelato_design');
+	}
+
+	private function designList(): string {
+		return $this->link('modification/gelato', '&tab=designs');
+	}
+
+	private function renderer(): GelatoRender {
+		require_once DIR_SYSTEM . 'dropship/gelato_render.php';
+
+		if (!GelatoRender::available()) {
+			throw new \RuntimeException($this->language->get('error_gd'));
+		}
+
+		return new GelatoRender();
+	}
+
+	/**
+	 * Print areas used by all variants of a blank product, keyed by area ID. Designs are laid out on these.
+	 *
+	 * @param int $base_id
+	 *
+	 * @return array<int, array<string, mixed>>
+	 */
+	private function generalAreas(int $base_id): array {
+		$areas = [];
+
+		foreach ($this->model_modification_gelato->getAreas($base_id) as $area) {
+			if (!(int)$area['variant_id']) {
+				$areas[(int)$area['area_id']] = $area;
+			}
+		}
+
+		return $areas;
+	}
+
+	/**
+	 * Element rows of the form, lowest layer first. The keys are the row numbers of the form.
+	 *
+	 * @return array<int, array<string, mixed>>
+	 */
+	private function postedElements(): array {
+		$elements = [];
+
+		foreach ((array)($this->request->post['element'] ?? []) as $row => $element) {
+			if (!is_array($element) || !in_array($element['type'] ?? '', ['art', 'text', 'photo'], true)) {
+				continue;
+			}
+
+			$data = [
+				'element_id' => (int)($element['element_id'] ?? 0),
+				'area_id'    => (int)($element['area_id'] ?? 0),
+				'type'       => $element['type'],
+				'sort_order' => (int)($element['sort_order'] ?? 0)
+			];
+
+			foreach (['x', 'y', 'width', 'height'] as $key) {
+				$data[$key] = str_replace(',', '.', trim((string)($element[$key] ?? '')));
+			}
+
+			foreach (['label', 'image', 'default_text', 'font', 'colour', 'align'] as $key) {
+				$data[$key] = trim((string)($element[$key] ?? ''));
+			}
+
+			$data['max_length'] = trim((string)($element['max_length'] ?? '0'));
+
+			foreach (['customer_text', 'customer_font', 'customer_colour', 'required'] as $key) {
+				$data[$key] = empty($element[$key]) ? 0 : 1;
+			}
+
+			$elements[(int)$row] = $data;
+		}
+
+		uasort($elements, fn($a, $b) => $a['sort_order'] <=> $b['sort_order']);
+
+		return $elements;
+	}
+
+	/**
+	 * What is wrong with an element, an empty string when nothing is.
+	 *
+	 * @param array<string, mixed> $element
+	 * @param bool                 $saving   false for a proof, which does not need names or artwork yet
+	 *
+	 * @return string
+	 */
+	private function elementError(array $element, bool $saving): string {
+		require_once DIR_SYSTEM . 'dropship/gelato_render.php';
+
+		if (!$this->between((string)$element['x'], -100, 3000) || !$this->between((string)$element['y'], -100, 3000)
+			|| !$this->between((string)$element['width'], 1, 3000) || !$this->between((string)$element['height'], 1, 3000)) {
+			return $this->language->get('error_position');
+		}
+
+		$customer = ($element['type'] === 'photo') || (($element['type'] === 'text') && $element['customer_text']);
+
+		if ($saving) {
+			$label = $this->decode($element['label']);
+
+			if (($customer && ($label === '')) || (mb_strlen($label, 'UTF-8') > 40)) {
+				return $this->language->get('error_label');
+			}
+		}
+
+		if ($element['type'] === 'art') {
+			if (($saving || ($element['image'] !== '')) && !$this->imageFile($element['image'])) {
+				return $this->language->get('error_artwork');
+			}
+		}
+
+		if ($element['type'] === 'text') {
+			$text = $this->decode($element['default_text']);
+
+			if (!GelatoRender::allowedText($text)) {
+				return $this->language->get('error_characters');
+			}
+
+			if (mb_strlen($text, 'UTF-8') > 100) {
+				return $this->language->get('error_text_long');
+			}
+
+			if ($saving && !$element['customer_text'] && ($text === '')) {
+				return $this->language->get('error_text_required');
+			}
+
+			if (!isset(GelatoRender::FONTS[$element['font']]) || !preg_match('/^#[0-9a-fA-F]{6}$/', $element['colour']) || !in_array($element['align'], ['left', 'center', 'right'], true)) {
+				return $this->language->get('error_style');
+			}
+
+			if ($saving && $element['customer_text']) {
+				if (!ctype_digit((string)$element['max_length']) || !$this->between((string)$element['max_length'], 1, 100)) {
+					return $this->language->get('error_max_length');
+				}
+
+				if (mb_strlen($text, 'UTF-8') > (int)$element['max_length']) {
+					return $this->language->get('error_text_over');
+				}
+			}
+		}
+
+		return '';
+	}
+
+	/**
+	 * @param int                              $base_id
+	 * @param array<int, array<string, mixed>> $areas    General print areas of the blank product
+	 *
+	 * @return bool
+	 */
+	private function validateDesign(int $base_id, array $areas): bool {
+		if (!$this->user->hasPermission('modify', 'modification/' . $this->name)) {
+			$this->error['warning'] = $this->language->get('error_permission');
+		}
+
+		$name = $this->posted('name');
+
+		if (($name === '') || (mb_strlen($name, 'UTF-8') > 255)) {
+			$this->error['name'] = $this->language->get('error_name');
+		}
+
+		if (!$base_id) {
+			$this->error['blank'] = $this->language->get('error_blank');
+		}
+
+		foreach ($this->postedElements() as $row => $element) {
+			if (!isset($areas[$element['area_id']])) {
+				$message = $this->language->get('error_variant_area');
+			} else {
+				$message = $this->elementError($element, true);
+			}
+
+			if ($message) {
+				$this->error['elements'][$row] = $message;
+			}
+		}
+
+		if ($this->error && !isset($this->error['warning'])) {
+			$this->error['warning'] = $this->language->get('error_warning');
+		}
+
+		return empty($this->error);
+	}
+
+	/**
+	 * Full path of an image chosen in the Image Manager, an empty string when it is not usable.
+	 *
+	 * @param string $image  HTML encoded path below the image folder, starting with data/
+	 *
+	 * @return string
+	 */
+	private function imageFile(string $image): string {
+		$image = str_replace('\\', '/', $this->decode($image));
+
+		if (!str_starts_with($image, 'data/') || str_contains($image, '..') || str_contains($image, "\0")) {
+			return '';
+		}
+
+		if (!preg_match('/\.(png|jpe?g|gif|webp)$/i', $image) || !is_file(DIR_IMAGE . $image)) {
+			return '';
+		}
+
+		return DIR_IMAGE . $image;
+	}
+
+	/**
+	 * Elements as the renderer wants them: plain text and full file paths.
+	 *
+	 * @param array<int, array<string, mixed>> $elements
+	 * @param bool                             $show_labels  Show the name of a customer text which has no default
+	 *
+	 * @return array<int, array<string, mixed>>
+	 */
+	private function drawable(array $elements, bool $show_labels = true): array {
+		$list = [];
+
+		foreach ($elements as $element) {
+			$item = [
+				'type'   => $element['type'],
+				'x'      => (float)$element['x'],
+				'y'      => (float)$element['y'],
+				'width'  => (float)$element['width'],
+				'height' => (float)$element['height']
+			];
+
+			if ($element['type'] === 'art') {
+				$item['file'] = $this->imageFile((string)$element['image']);
+			}
+
+			if ($element['type'] === 'text') {
+				$text = $this->decode((string)$element['default_text']);
+
+				if ($show_labels && ($text === '') && !empty($element['customer_text'])) {
+					$text = $this->decode((string)$element['label']);
+				}
+
+				$item['text'] = $text;
+				$item['font'] = (string)$element['font'];
+				$item['colour'] = (string)$element['colour'];
+				$item['align'] = (string)$element['align'];
+			}
+
+			$list[] = $item;
+		}
+
+		return $list;
+	}
+
+	/**
+	 * A print file or product image must not silently lose artwork which has been moved or deleted.
+	 *
+	 * @param array<int, array<string, mixed>> $elements
+	 *
+	 * @return void
+	 */
+	private function checkArtwork(array $elements): void {
+		foreach ($elements as $element) {
+			if (($element['type'] === 'art') && !$this->imageFile((string)$element['image'])) {
+				throw new \RuntimeException(sprintf($this->language->get('error_artwork_missing'), htmlspecialchars($this->decode((string)$element['image']), ENT_QUOTES, 'UTF-8')));
+			}
+		}
+	}
+
+	/**
+	 * @param array<int, array<string, mixed>> $elements
+	 * @param int                              $area_id
+	 *
+	 * @return array<int, array<string, mixed>>
+	 */
+	private function areaElements(array $elements, int $area_id): array {
+		return array_values(array_filter($elements, fn($element) => (int)$element['area_id'] === $area_id));
+	}
+
+	/**
+	 * @param array<int, array<string, mixed>> $areas
+	 * @param array<int, array<string, mixed>> $elements
+	 *
+	 * @return array<string, mixed>  First print area with something on it
+	 */
+	private function firstDrawnArea(array $areas, array $elements): array {
+		foreach ($areas as $area_id => $area) {
+			if ($this->areaElements($elements, $area_id)) {
+				return $area;
+			}
+		}
+
+		return reset($areas);
+	}
+
+	/**
+	 * Resolution of a proof: its longest side is 800 pixels at most.
+	 *
+	 * @param array<string, mixed> $area
+	 *
+	 * @return float
+	 */
+	private function proofDpi(array $area): float {
+		$longest = max((float)$area['width_mm'], (float)$area['height_mm']) + 2 * (float)$area['bleed_mm'];
+
+		return min((float)$area['dpi'], 800 / ($longest / 25.4));
+	}
+
+	/**
+	 * @param string $image     Path below the image folder
+	 * @param string $contents
+	 *
+	 * @return void
+	 */
+	private function saveImage(string $image, string $contents): void {
+		$directory = dirname(DIR_IMAGE . $image);
+
+		if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) {
+			throw new \RuntimeException(sprintf($this->language->get('error_write'), dirname($image)));
+		}
+
+		if (!is_writable($directory) || (file_put_contents(DIR_IMAGE . $image, $contents) === false)) {
+			throw new \RuntimeException(sprintf($this->language->get('error_write'), dirname($image)));
+		}
+	}
+
+	/**
+	 * An amount from Gelato in the default currency of the shop.
+	 */
+	private function shopAmount($amount, string $currency): float {
+		$shop = (string)$this->config->get('config_currency');
+
+		if (($currency === '') || ($currency === $shop)) {
+			return (float)$amount;
+		}
+
+		return (float)$this->currency->convert((float)$amount, $currency, $shop);
+	}
+
+	/**
+	 * @param array<int, array<string, mixed>> $variants   Available variants, keyed by ID
+	 * @param int                              $option_id  Option made earlier for the blank product, or 0
+	 *
+	 * @return bool
+	 */
+	private function validateProduct(array $variants, int $option_id): bool {
+		if (!$this->user->hasPermission('modify', 'modification/' . $this->name)) {
+			$this->error['warning'] = $this->language->get('error_permission');
+		}
+
+		if (!$this->user->hasPermission('modify', 'catalog/product')) {
+			$this->error['warning'] = $this->language->get('error_permission_product');
+		}
+
+		$name = $this->posted('product_name');
+
+		if (($name === '') || (mb_strlen($name, 'UTF-8') > 255)) {
+			$this->error['product_name'] = $this->language->get('error_name');
+		}
+
+		$model = $this->posted('model');
+
+		if (($model === '') || (mb_strlen($model, 'UTF-8') > 64)) {
+			$this->error['model'] = $this->language->get('error_model');
+		}
+
+		$included = 0;
+
+		foreach ($variants as $variant_id => $variant) {
+			$row = $this->request->post['variant'][$variant_id] ?? [];
+
+			if (empty($row['include'])) {
+				continue;
+			}
+
+			$included++;
+
+			$price = str_replace(',', '.', trim((string)($row['price'] ?? '')));
+
+			if (!$this->between($price, 0.01, 1000000)) {
+				$this->error['price'][$variant_id] = $this->language->get('error_price');
+			}
+		}
+
+		if (!$included) {
+			$this->error['variants'] = $this->language->get('error_include');
+		}
+
+		if (($included > 1) && !$option_id) {
+			$option_name = $this->posted('option_name');
+
+			if (($option_name === '') || (mb_strlen($option_name, 'UTF-8') > 128)) {
+				$this->error['option_name'] = $this->language->get('error_option_name');
+			}
+		}
+
+		if ($this->error && !isset($this->error['warning'])) {
+			$this->error['warning'] = $this->language->get('error_warning');
+		}
+
+		return empty($this->error);
+	}
+
+	/**
+	 * Add the product through the catalogue model of the shop.
+	 *
+	 * @param array<string, mixed>             $design
+	 * @param array<int, array<string, mixed>> $areas
+	 * @param array<int, array<string, mixed>> $elements
+	 * @param array<int, array<string, mixed>> $variants
+	 * @param int                              $option_id
+	 *
+	 * @return int  product_id
+	 */
+	private function createProduct(array $design, array $areas, array $elements, array $variants, int $option_id): int {
+		$design_id = (int)$design['design_id'];
+
+		// One picture for every print area with something on it
+		$renderer = $this->renderer();
+
+		$images = [];
+
+		foreach ($areas as $area_id => $area) {
+			$on_area = $this->areaElements($elements, $area_id);
+
+			if (!$on_area) {
+				continue;
+			}
+
+			$this->checkArtwork($on_area);
+
+			$image = 'data/gelato/design-' . $design_id . '-' . $area_id . '-' . time() . '.png';
+
+			$this->saveImage($image, $renderer->png($renderer->productImage($area, $this->drawable($on_area), $this->language->get('text_photo_place'))));
+
+			$images[] = $image;
+		}
+
+		$chosen = [];
+
+		foreach ($variants as $variant_id => $variant) {
+			$row = $this->request->post['variant'][$variant_id] ?? [];
+
+			if (empty($row['include'])) {
+				continue;
+			}
+
+			$variant['selling_price'] = round((float)str_replace(',', '.', trim((string)$row['price'])), 4);
+
+			$chosen[$variant_id] = $variant;
+		}
+
+		$price = min(array_column($chosen, 'selling_price'));
+
+		$costs = [];
+
+		foreach ($chosen as $variant) {
+			$costs[] = $this->shopAmount($variant['cost'], $variant['currency']);
+		}
+
+		// Weight in grams or kilograms, whichever the shop has
+		$grams = [];
+
+		foreach ($chosen as $variant_id => $variant) {
+			$unit = strtolower((string)$variant['weight_unit']);
+
+			$grams[$variant_id] = (float)$variant['weight'] * (in_array($unit, ['kg', 'kilograms'], true) ? 1000 : 1);
+		}
+
+		$weight_class_id = (int)$this->config->get('config_weight_class_id');
+		$weight_divisor = 0;
+
+		$this->load->model('localisation/weight_class');
+
+		foreach ($this->model_localisation_weight_class->getWeightClasses() as $weight_class) {
+			$unit = strtolower(trim((string)$weight_class['unit']));
+
+			if (($unit === 'g') || (($unit === 'kg') && !$weight_divisor)) {
+				$weight_class_id = (int)$weight_class['weight_class_id'];
+				$weight_divisor = ($unit === 'g') ? 1 : 1000;
+			}
+		}
+
+		$weight = $weight_divisor ? min($grams) / $weight_divisor : 0;
+
+		$this->load->model('localisation/language');
+		$this->load->model('setting/store');
+		$this->load->model('catalog/product');
+
+		$languages = array_map('intval', array_column($this->model_localisation_language->getLanguages(), 'language_id'));
+
+		// The description is stored the way the product editor stores it
+		$description = '';
+		$typed = $this->decode($this->posted('description'));
+
+		if ($typed !== '') {
+			$description = htmlspecialchars('<p>' . nl2br(htmlspecialchars($typed, ENT_NOQUOTES, 'UTF-8')) . '</p>', ENT_COMPAT, 'UTF-8');
+		}
+
+		$descriptions = [];
+
+		foreach ($languages as $language_id) {
+			$descriptions[$language_id] = [
+				'name'             => $this->posted('product_name'),
+				'meta_description' => '',
+				'meta_keyword'     => '',
+				'description'      => $description,
+				'tag'              => ''
+			];
+		}
+
+		$data = [
+			'product_description' => $descriptions,
+			'model'               => $this->posted('model'),
+			'sku'                 => '',
+			'upc'                 => '',
+			'ean'                 => '',
+			'jan'                 => '',
+			'isbn'                => '',
+			'mpn'                 => '',
+			'location'            => '',
+			'price'               => $price,
+			'cost'                => round(min($costs), 4),
+			'quote'               => 0,
+			'age_minimum'         => 0,
+			'tax_class_id'        => (int)$this->posted('tax_class_id'),
+			'date_available'      => date('Y-m-d', strtotime('-1 day')),
+			'sort_order'          => 0,
+			'status'              => 0,
+			'quantity'            => 1000,
+			'minimum'             => 1,
+			'subtract'            => 0,
+			'stock_status_id'     => (int)$this->config->get('config_stock_status_id'),
+			'shipping'            => 1,
+			'length'              => 0,
+			'width'               => 0,
+			'height'              => 0,
+			'length_class_id'     => (int)$this->config->get('config_length_class_id'),
+			'weight'              => $weight,
+			'weight_class_id'     => $weight_class_id,
+			'manufacturer_id'     => 0,
+			'points'              => 0,
+			'image'               => $images[0] ?? '',
+			'product_store'       => array_merge([0], array_map('intval', array_column($this->model_setting_store->getStores(), 'store_id'))),
+			'product_category'    => array_values(array_unique(array_filter(array_map('intval', (array)($this->request->post['category'] ?? []))))),
+			'product_image'       => []
+		];
+
+		foreach (array_slice($images, 1) as $number => $image) {
+			$data['product_image'][] = ['image' => $image, 'sort_order' => $number + 1];
+		}
+
+		// Several variants become one drop down list on the product page
+		if (count($chosen) > 1) {
+			if (!$option_id) {
+				$option_id = $this->model_modification_gelato_design->addOption($this->posted('option_name'), $languages);
+			}
+
+			$values = [];
+			$sort_order = 0;
+
+			foreach ($chosen as $variant_id => $variant) {
+				$label = $variant['label'] ?: htmlspecialchars((string)$variant['product_uid'], ENT_QUOTES, 'UTF-8');
+
+				$values[] = [
+					'option_value_id' => $this->model_modification_gelato_design->getOptionValueId((int)$design['base_id'], $variant_id, $option_id, $label, ++$sort_order, $languages),
+					'quantity'        => 1000,
+					'subtract'        => 0,
+					'price'           => round($variant['selling_price'] - $price, 4),
+					'price_prefix'    => '+',
+					'points'          => 0,
+					'points_prefix'   => '+',
+					'weight'          => $weight_divisor ? ($grams[$variant_id] - min($grams)) / $weight_divisor : 0,
+					'weight_prefix'   => '+'
+				];
+			}
+
+			$data['product_option'] = [
+				[
+					'type'                 => 'select',
+					'option_id'            => $option_id,
+					'required'             => 1,
+					'product_option_value' => $values
+				]
+			];
+		}
+
+		unset($this->session->data['new_product_id']);
+
+		$this->model_catalog_product->addProduct($data);
+
+		$product_id = (int)($this->session->data['new_product_id'] ?? 0);
+
+		unset($this->session->data['new_product_id']);
+
+		if (!$product_id) {
+			throw new \RuntimeException($this->language->get('error_product_failed'));
+		}
+
+		$this->model_modification_gelato_design->setProduct($design_id, $product_id);
+
+		return $product_id;
+	}
+
+	/**
 	 * Add and edit page of a blank product.
 	 *
 	 * @param int $base_id  0 for a new one
@@ -444,7 +1683,7 @@ class ControllerModificationGelato extends Controller {
 
 		$this->document->setTitle($this->language->get('heading_title'));
 
-		if (($this->request->server['REQUEST_METHOD'] === 'POST') && $this->validateForm($variants)) {
+		if (($this->request->server['REQUEST_METHOD'] === 'POST') && $this->validateForm($variants, $base_id)) {
 			$data = [
 				'name'     => $this->posted('name'),
 				'category' => $this->posted('category'),
@@ -620,10 +1859,11 @@ class ControllerModificationGelato extends Controller {
 
 	/**
 	 * @param array<int, array<string, mixed>> $variants  Variants already saved
+	 * @param int                              $base_id   0 for a new blank product
 	 *
 	 * @return bool
 	 */
-	private function validateForm(array $variants): bool {
+	private function validateForm(array $variants, int $base_id): bool {
 		if (!$this->user->hasPermission('modify', 'modification/' . $this->name)) {
 			$this->error['warning'] = $this->language->get('error_permission');
 		}
@@ -681,6 +1921,23 @@ class ControllerModificationGelato extends Controller {
 
 			if ($message) {
 				$this->error['areas'][$row] = $message;
+			}
+		}
+
+		// A print area with something on it in a design cannot be removed or limited to one variant
+		if ($base_id) {
+			$this->load->model('modification/gelato_design');
+
+			$general = [];
+
+			foreach ($this->postedAreas() as $area) {
+				if (!$area['variant_id']) {
+					$general[] = $area['area_id'];
+				}
+			}
+
+			if (array_diff($this->model_modification_gelato_design->getUsedAreaIds($base_id), $general)) {
+				$this->error['warning'] = $this->language->get('error_area_used');
 			}
 		}
 
