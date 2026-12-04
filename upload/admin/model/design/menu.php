@@ -23,6 +23,7 @@ class ModelDesignMenu extends Model {
 		}
 
 		$this->cache->delete('store');
+		$this->cache->delete('menu_items');
 	}
 
 	public function editMenu(int $menu_id, array $data = []): void {
@@ -37,6 +38,7 @@ class ModelDesignMenu extends Model {
 		}
 
 		$this->cache->delete('store');
+		$this->cache->delete('menu_items');
 	}
 
 	public function deleteMenu(int $menu_id): void {
@@ -46,6 +48,7 @@ class ModelDesignMenu extends Model {
 		$this->db->query("DELETE FROM `" . DB_PREFIX . "menu_to_store` WHERE menu_id = '" . (int)$menu_id . "'");
 
 		$this->cache->delete('store');
+		$this->cache->delete('menu_items');
 	}
 
 	public function getMenu(int $menu_id) {

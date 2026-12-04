@@ -9,6 +9,7 @@ NivoCart v2.X.X
 Release: TBA
 
 - Add optional Gelato Modification to connect to the Gelato API.
+- Fix Cache error triggered when the same cache file is being deleted twice.
 
 
 NivoCart v2.6.1

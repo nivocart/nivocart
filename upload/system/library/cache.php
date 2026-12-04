@@ -39,7 +39,7 @@ class Cache {
 			$time = substr(strrchr($filename, '.'), 1);
 
 			if (is_numeric($time) && (int)$time < time()) {
-				unlink($entry->getPathname());
+				$this->remove($entry->getPathname());
 			}
 		}
 	}
@@ -69,16 +69,12 @@ class Cache {
 			return false;
 		}
 
-		$handle = fopen($file, 'r');
+		// Another request may remove the file between finding and reading it, that is a normal cache miss
+		$data = $this->quietly(static fn() => file_get_contents($file));
 
-		if ($handle === false) {
+		if ($data === false || $data === '') {
 			return false;
 		}
-
-		flock($handle, LOCK_SH);
-		$data = fread($handle, filesize($file));
-		flock($handle, LOCK_UN);
-		fclose($handle);
 
 		return json_decode($data, true);
 	}
@@ -94,19 +90,25 @@ class Cache {
 	public function set(string $key, $value): void {
 		$this->delete($key);
 
-		$file = DIR_CACHE . 'cache.' . $this->sanitiseKey($key) . '.' . (time() + $this->expire);
+		$expires = time() + $this->expire;
 
-		$handle = fopen($file, 'w');
+		$file = DIR_CACHE . 'cache.' . $this->sanitiseKey($key) . '.' . $expires;
 
-		if ($handle === false) {
-			return;
+		// Written under a temporary name first, so another request never reads a half written file.
+		// A temporary file left behind is cleared like any other expired cache file
+		$temp = DIR_CACHE . 'cache.tmp.' . bin2hex(random_bytes(8)) . '.' . $expires;
+
+		$data = (string)json_encode($value);
+
+		$saved = $this->quietly(static fn() => file_put_contents($temp, $data) === strlen($data) && rename($temp, $file));
+
+		if (!$saved) {
+			if (is_file($temp)) {
+				$this->remove($temp);
+			}
+
+			trigger_error('Cache: could not write ' . $file, E_USER_WARNING);
 		}
-
-		flock($handle, LOCK_EX);
-		fwrite($handle, json_encode($value));
-		fflush($handle);
-		flock($handle, LOCK_UN);
-		fclose($handle);
 	}
 
 	/**
@@ -131,7 +133,7 @@ class Cache {
 
 		foreach ($iterator as $entry) {
 			if ($entry->isFile() && str_starts_with($entry->getFilename(), $prefix)) {
-				unlink($entry->getPathname());
+				$this->remove($entry->getPathname());
 			}
 		}
 	}
@@ -159,5 +161,44 @@ class Cache {
 		}
 
 		return null;
+	}
+
+	/**
+	 * Remove a cache file. Several requests can try to remove the same file at the same moment,
+	 * only a file which is still there afterwards is a real problem.
+	 *
+	 * @param string $file  Full path
+	 *
+	 * @return void
+	 */
+	private function remove(string $file): void {
+		if ($this->quietly(static fn() => unlink($file))) {
+			return;
+		}
+
+		clearstatcache(true, $file);
+
+		// A new file of the same name may just have been written, so try once more
+		if (is_file($file) && !$this->quietly(static fn() => unlink($file)) && is_file($file)) {
+			trigger_error('Cache: could not delete ' . $file, E_USER_WARNING);
+		}
+	}
+
+	/**
+	 * Run a file operation without its PHP warning. The @ operator is not enough here,
+	 * because the NivoCart error handler logs silenced warnings too.
+	 *
+	 * @param callable $operation
+	 *
+	 * @return mixed  Result of the operation
+	 */
+	private function quietly(callable $operation) {
+		set_error_handler(static fn() => true);
+
+		try {
+			return $operation();
+		} finally {
+			restore_error_handler();
+		}
 	}
 }
