@@ -177,6 +177,17 @@ class ModelModificationGelatoDesign extends Model {
 	}
 
 	/**
+	 * Remember what a shop product was made from, for its orders.
+	 *
+	 * @param int $product_id
+	 * @param int $design_id
+	 * @param int $variant_id  The only variant sold, 0 when the customer chooses
+	 */
+	public function linkProduct(int $product_id, int $design_id, int $variant_id): void {
+		$this->db->query("REPLACE INTO `" . DB_PREFIX . "gelato_product` SET `product_id` = '" . (int)$product_id . "', `design_id` = '" . (int)$design_id . "', `variant_id` = '" . (int)$variant_id . "'");
+	}
+
+	/**
 	 * @param int $product_id
 	 *
 	 * @return bool  The shop product still exists

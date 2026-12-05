@@ -6,6 +6,7 @@
  *   - Catalogue list (also used to test the API key)
  *   - Product details
  *   - Order quotes (product price and delivery methods)
+ *   - Orders: create (draft or real), read, search, submit a draft and cancel
  *
  * Gelato errors are thrown as exceptions, the exception code holds the HTTP status (0 = no answer received).
  *
@@ -128,17 +129,144 @@ class Gelato {
 	}
 
 	/**
+	 * Price and delivery methods of a whole order. Nothing is ordered.
+	 *
+	 * @param string                           $reference
+	 * @param array<string, mixed>             $recipient
+	 * @param string                           $currency
+	 * @param array<int, array<string, mixed>> $products   itemReferenceId, productUid, quantity, files
+	 *
+	 * @return array<string, mixed>  price, currency, methods (uid, name, price, days_min, days_max)
+	 */
+	public function quoteOrder(string $reference, array $recipient, string $currency, array $products): array {
+		$response = $this->request('POST', self::ORDER_URL . '/orders:quote', [
+			'orderReferenceId'    => $reference,
+			'customerReferenceId' => $reference,
+			'currency'            => $currency,
+			'recipient'           => $recipient,
+			'products'            => $products
+		]);
+
+		$quotes = array_filter((array)($response['quotes'] ?? []), 'is_array');
+
+		if (!$quotes) {
+			throw new \Exception('Gelato returned no price for this order and destination.', 422);
+		}
+
+		$price = 0.0;
+		$cheapest = 0.0;
+		$methods = [];
+
+		foreach ($quotes as $quote) {
+			foreach ((array)($quote['products'] ?? []) as $product) {
+				$price += (float)($product['price'] ?? 0);
+				$currency = (string)($product['currency'] ?? $currency);
+			}
+
+			$list = [];
+
+			foreach ((array)($quote['shipmentMethods'] ?? []) as $method) {
+				if (!is_array($method) || !isset($method['price'], $method['shipmentMethodUid']) || (($method['type'] ?? '') === 'pick_up')) {
+					continue;
+				}
+
+				$list[] = [
+					'uid'      => (string)$method['shipmentMethodUid'],
+					'name'     => (string)($method['name'] ?? $method['shipmentMethodUid']),
+					'price'    => (float)$method['price'],
+					'days_min' => (int)($method['minDeliveryDays'] ?? 0),
+					'days_max' => (int)($method['maxDeliveryDays'] ?? 0)
+				];
+			}
+
+			if (!$list) {
+				throw new \Exception('Gelato offers no delivery method for this order and destination.', 422);
+			}
+
+			usort($list, fn($a, $b) => $a['price'] <=> $b['price']);
+
+			$cheapest += $list[0]['price'];
+			$methods = $list;
+		}
+
+		// An order made in several places gets the cheapest delivery of each, it cannot be chosen here
+		if (count($quotes) > 1) {
+			$methods = [['uid' => '', 'name' => count($quotes) . ' parcels', 'price' => $cheapest, 'days_min' => 0, 'days_max' => 0]];
+		}
+
+		return ['price' => $price, 'currency' => $currency, 'methods' => $methods];
+	}
+
+	/**
+	 * Create an order. It is sent once only: trying again by itself could order the goods twice.
+	 *
+	 * @param array<string, mixed> $order
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function createOrder(array $order): array {
+		return $this->request('POST', self::ORDER_URL . '/orders', $order, 1, 60);
+	}
+
+	/**
+	 * @param string $id  Gelato order ID
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function getOrder(string $id): array {
+		return $this->request('GET', self::ORDER_URL . '/orders/' . rawurlencode($id));
+	}
+
+	/**
+	 * Orders which carry our reference.
+	 *
+	 * @param string $reference
+	 *
+	 * @return array<int, array<string, mixed>>
+	 */
+	public function findOrders(string $reference): array {
+		$response = $this->request('POST', self::ORDER_URL . '/orders:search', ['orderReferenceId' => $reference, 'orderTypes' => ['order', 'draft'], 'limit' => 10]);
+
+		return array_values(array_filter((array)($response['orders'] ?? []), fn($order) => is_array($order) && (($order['orderReferenceId'] ?? '') === $reference)));
+	}
+
+	/**
+	 * Turn a draft into a real order: Gelato starts production and charges the account.
+	 *
+	 * @param string $id
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function submitDraft(string $id): array {
+		return $this->request('PATCH', self::ORDER_URL . '/orders/' . rawurlencode($id), ['orderType' => 'order'], 1, 60);
+	}
+
+	/**
+	 * Cancel an order. Gelato refuses once production has started.
+	 *
+	 * @param string $id
+	 *
+	 * @return void
+	 */
+	public function cancelOrder(string $id): void {
+		$this->request('POST', self::ORDER_URL . '/orders/' . rawurlencode($id) . ':cancel', null, 1, 30, true);
+	}
+
+	/**
 	 * Send a request to Gelato.
 	 *
 	 * Connection problems, rate limits and server errors are tried a second time.
 	 *
-	 * @param string                    $method  GET or POST
+	 * @param string                    $method    GET, POST or PATCH
 	 * @param string                    $url
 	 * @param array<string, mixed>|null $body
+	 * @param int                       $attempts
+	 * @param int                       $timeout   Seconds
+	 * @param bool                      $empty     An empty answer is fine
 	 *
 	 * @return array<mixed>
 	 */
-	private function request(string $method, string $url, ?array $body = null): array {
+	private function request(string $method, string $url, ?array $body = null, int $attempts = self::ATTEMPTS, int $timeout = self::TIMEOUT, bool $empty = false): array {
 		if (!function_exists('curl_init')) {
 			throw new \Exception('Gelato: the PHP cURL extension is not enabled on this server.');
 		}
@@ -156,12 +284,12 @@ class Gelato {
 		$output = false;
 		$error = '';
 
-		for ($attempt = 1; $attempt <= self::ATTEMPTS; $attempt++) {
+		for ($attempt = 1; $attempt <= $attempts; $attempt++) {
 			$ch = curl_init($url);
 
 			curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
 			curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-			curl_setopt($ch, CURLOPT_TIMEOUT, self::TIMEOUT);
+			curl_setopt($ch, CURLOPT_TIMEOUT, $timeout);
 			curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, self::CONNECT_TIMEOUT);
 			curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
 			curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
@@ -173,6 +301,9 @@ class Gelato {
 
 			if ($method === 'POST') {
 				curl_setopt($ch, CURLOPT_POST, true);
+				curl_setopt($ch, CURLOPT_POSTFIELDS, $body === null ? '' : json_encode($body));
+			} elseif ($method !== 'GET') {
+				curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);
 				curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body));
 			}
 
@@ -186,7 +317,7 @@ class Gelato {
 				break;
 			}
 
-			if ($attempt < self::ATTEMPTS) {
+			if ($attempt < $attempts) {
 				sleep(1);
 			}
 		}
@@ -204,6 +335,10 @@ class Gelato {
 		}
 
 		if (!is_array($data)) {
+			if ($empty) {
+				return [];
+			}
+
 			throw new \Exception('Gelato sent an answer which could not be read.', $status);
 		}
 

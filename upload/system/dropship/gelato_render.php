@@ -90,6 +90,32 @@ class GelatoRender {
 	}
 
 	/**
+	 * Move a layout to a print area of another size, as one variant of a product may have. Everything
+	 * is scaled by the same amount and centred, so nothing is stretched or cut off.
+	 *
+	 * @param array<string, mixed>             $area      The area the layout was made on
+	 * @param array<int, array<string, mixed>> $elements
+	 * @param array<string, mixed>             $target    The area to draw on
+	 *
+	 * @return array<int, array<string, mixed>>  The elements in their new places
+	 */
+	public static function fitElements(array $area, array $elements, array $target): array {
+		$scale = min((float)$target['width_mm'] / max(0.01, (float)$area['width_mm']), (float)$target['height_mm'] / max(0.01, (float)$area['height_mm']));
+
+		$left = ((float)$target['width_mm'] - (float)$area['width_mm'] * $scale) / 2;
+		$top = ((float)$target['height_mm'] - (float)$area['height_mm'] * $scale) / 2;
+
+		foreach ($elements as $key => $element) {
+			$elements[$key]['x'] = $left + (float)$element['x'] * $scale;
+			$elements[$key]['y'] = $top + (float)$element['y'] * $scale;
+			$elements[$key]['width'] = (float)$element['width'] * $scale;
+			$elements[$key]['height'] = (float)$element['height'] * $scale;
+		}
+
+		return $elements;
+	}
+
+	/**
 	 * Check that GD can draw TrueType text.
 	 *
 	 * @return bool

@@ -12,6 +12,9 @@
  * @package NivoCart
  */
 class ControllerModificationGelato extends Controller {
+	/** Where the shop owner signs in to Gelato */
+	private const DASHBOARD_URL = 'https://dashboard.gelato.com/home/dashboard';
+
 	private array $error = [];
 	private string $name = 'gelato';
 
@@ -57,7 +60,8 @@ class ControllerModificationGelato extends Controller {
 				'gelato_order_mode'          => $this->posted('gelato_order_mode') === 'order' ? 'order' : 'draft',
 				'gelato_retention_unordered' => (int)$this->posted('gelato_retention_unordered'),
 				'gelato_retention_delivered' => (int)$this->posted('gelato_retention_delivered'),
-				'gelato_cancel_statuses'     => $this->postedStatuses()
+				'gelato_cancel_statuses'     => $this->postedStatuses(),
+				'gelato_webhook_key'         => $this->model_modification_gelato->webhookKey()
 			]);
 
 			$this->session->data['success'] = $this->language->get('text_success_settings');
@@ -80,7 +84,9 @@ class ControllerModificationGelato extends Controller {
 			'help_retention_delivered', 'entry_cancel_statuses', 'help_cancel_statuses', 'button_add', 'button_delete', 'button_delete_title', 'button_test',
 			'button_save', 'button_cancel', 'tab_personal', 'text_personal_info', 'text_no_personalisations',
 			'text_not_ordered', 'text_cleanup', 'text_cleanup_last', 'column_reference', 'column_date',
-			'column_summary', 'column_order', 'column_shop_product', 'text_view'
+			'column_summary', 'column_order', 'column_shop_product', 'text_view',
+			'tab_orders', 'text_orders_info', 'text_no_orders', 'column_customer', 'column_total', 'column_order_status',
+			'column_gelato_status', 'entry_webhook', 'help_webhook', 'button_dashboard'
 		]);
 
 		$this->flash();
@@ -238,6 +244,43 @@ class ControllerModificationGelato extends Controller {
 		$this->data['last_cleanup'] = $last ? $last['date_added'] . ' - ' . htmlspecialchars((string)$last['message'], ENT_QUOTES, 'UTF-8') : $this->language->get('text_cleanup_never');
 		$this->data['cron_command'] = htmlspecialchars('/usr/bin/php ' . str_replace('\\', '/', dirname(DIR_SYSTEM)) . '/cron_gelato.php', ENT_QUOTES, 'UTF-8');
 		$this->data['open_personal'] = (($this->request->get['tab'] ?? '') === 'personal');
+
+		// Shop orders with Gelato products
+		$this->load->model('modification/gelato_order');
+
+		$order_page = max(1, (int)($this->request->get['opage'] ?? 1));
+
+		$this->data['gelato_orders'] = [];
+
+		foreach ($this->model_modification_gelato_order->getOrders(($order_page - 1) * $limit, $limit) as $result) {
+			$status = $this->language->get('text_not_sent');
+
+			if ($result['gelato_status'] !== null) {
+				$status = $this->statusText((string)$result['gelato_status']);
+			}
+
+			$this->data['gelato_orders'][] = [
+				'order_id'     => (int)$result['order_id'],
+				'date'         => date($this->language->get('date_format_short'), strtotime($result['date_added'])),
+				'customer'     => $result['firstname'] . ' ' . $result['lastname'],
+				'total'        => $this->currency->format($result['total'], $result['currency_code'], $result['currency_value']),
+				'order_status' => $result['order_status'],
+				'status'       => $status,
+				'view'         => $this->link('modification/gelato/order', '&order_id=' . (int)$result['order_id'])
+			];
+		}
+
+		$order_pagination = new Pagination();
+		$order_pagination->total = $this->model_modification_gelato_order->getTotalOrders();
+		$order_pagination->page = $order_page;
+		$order_pagination->limit = $limit;
+		$order_pagination->text = $this->language->get('text_pagination');
+		$order_pagination->url = $this->link('modification/gelato', '&tab=orders&opage={page}');
+
+		$this->data['order_pagination'] = $order_pagination->render();
+		$this->data['dashboard'] = self::DASHBOARD_URL;
+		$this->data['open_orders'] = (($this->request->get['tab'] ?? '') === 'orders');
+		$this->data['webhook_url'] = htmlspecialchars($this->catalogUrl() . 'gelato_webhook.php?key=' . $this->model_modification_gelato->webhookKey(), ENT_QUOTES, 'UTF-8');
 
 		$this->data['blanks'] = $this->model_modification_gelato->getBases(0, 1000);
 
@@ -695,6 +738,883 @@ class ControllerModificationGelato extends Controller {
 		}
 
 		return [$area, $elements];
+	}
+
+	/**
+	 * A shop order with Gelato products: check it, price it and send it, or follow what was sent.
+	 *
+	 * @return void
+	 */
+	public function order(): void {
+		$this->orderPage($this->requestedOrder(), [], []);
+	}
+
+	/**
+	 * Price of the order and the ways of delivery, asked from Gelato. Nothing is ordered.
+	 *
+	 * @return void
+	 */
+	public function orderQuote(): void {
+		$this->language->load('modification/' . $this->name);
+
+		$this->load->model('modification/gelato');
+
+		$json = [];
+
+		$order = [];
+
+		if (($this->request->server['REQUEST_METHOD'] === 'POST') && $this->user->hasPermission('modify', 'modification/' . $this->name) && $this->model_modification_gelato->tablesExist()) {
+			$this->loadDesigns();
+			$this->load->model('modification/gelato_order');
+
+			$order = $this->model_modification_gelato_order->getOrder((int)($this->request->get['order_id'] ?? 0));
+		}
+
+		if (!$order) {
+			$this->json(['error' => $this->language->get('error_permission')]);
+
+			return;
+		}
+
+		try {
+			$errors = [];
+
+			$recipient = $this->recipient($this->recipientValues($order), $errors);
+
+			if ($errors) {
+				throw new \RuntimeException(implode(' ', $errors));
+			}
+
+			$products = [];
+
+			foreach ($this->orderLines($order) as $line) {
+				if ($line['error'] !== '') {
+					throw new \RuntimeException($this->decode((string)$line['name']) . ': ' . $line['error']);
+				}
+
+				$files = [];
+
+				require_once DIR_SYSTEM . 'dropship/gelato.php';
+
+				foreach ($line['areas'] as $area) {
+					$files[] = ['type' => $area['area']['file_type'], 'url' => Gelato::SAMPLE_FILE];
+				}
+
+				$products[] = [
+					'itemReferenceId' => 'line-' . $line['order_product_id'],
+					'productUid'      => $line['product_uid'],
+					'quantity'        => $line['quantity'],
+					'files'           => $files
+				];
+			}
+
+			if (!$products) {
+				throw new \RuntimeException($this->language->get('error_order_empty'));
+			}
+
+			$quote = $this->client((string)$this->config->get('gelato_api_key'))->quoteOrder('quote-' . (int)$order['order_id'] . '-' . time(), $recipient, (string)$this->config->get('gelato_currency'), $products);
+
+			$json['price'] = sprintf($this->language->get('text_quote_price'), $this->money($quote['price']), $quote['currency']);
+			$json['methods'] = [];
+
+			foreach ($quote['methods'] as $method) {
+				$json['methods'][] = [
+					'uid'   => $method['uid'],
+					'label' => sprintf($this->language->get('text_quote_method'), $method['name'], $this->money($method['price']), $quote['currency'], $method['days_min'], $method['days_max'])
+				];
+			}
+		} catch (\RuntimeException $e) {
+			$json['error'] = $e->getMessage();
+		} catch (\Exception $e) {
+			$json['error'] = $this->apiError($e);
+		}
+
+		$this->json($json);
+	}
+
+	/**
+	 * Make the print files and send the order to Gelato, as a draft or as a real order.
+	 *
+	 * @return void
+	 */
+	public function orderSend(): void {
+		$order = $this->requestedOrder();
+		$order_id = (int)$order['order_id'];
+		$back = $this->link('modification/gelato/order', '&order_id=' . $order_id);
+
+		if (($this->request->server['REQUEST_METHOD'] !== 'POST') || !$this->orderPermission()) {
+			$this->redirect($back);
+		}
+
+		require_once DIR_SYSTEM . 'dropship/gelato.php';
+		require_once DIR_SYSTEM . 'dropship/gelato_render.php';
+		require_once DIR_SYSTEM . 'dropship/gelato_sync.php';
+
+		$errors = [];
+
+		$values = $this->recipientValues($order);
+		$recipient = $this->recipient($values, $errors);
+
+		if (in_array((int)$order['order_status_id'], GelatoRender::cancelledStatuses($this->db, $this->config->get('gelato_cancel_statuses')), true)) {
+			$errors[] = $this->language->get('error_order_cancelled');
+		}
+
+		$catalog = $this->catalogUrl();
+
+		if ($this->isLocalAddress($catalog)) {
+			$errors[] = $this->language->get('error_order_local');
+		}
+
+		if ((string)$this->config->get('gelato_api_key') === '') {
+			$errors[] = $this->language->get('error_api_key_missing');
+		}
+
+		$lines = $this->orderLines($order);
+
+		foreach ($lines as $line) {
+			if ($line['error'] !== '') {
+				$errors[] = $this->decode((string)$line['name']) . ': ' . $line['error'];
+			}
+		}
+
+		if (!$lines) {
+			$errors[] = $this->language->get('error_order_empty');
+		}
+
+		if ($errors) {
+			$this->orderPage($order, $errors, $values);
+
+			return;
+		}
+
+		if (!$this->model_modification_gelato_order->lock($order_id)) {
+			$this->session->data['error'] = $this->language->get('error_order_busy');
+
+			$this->redirect($back);
+		}
+
+		$sync = new GelatoSync($this->db);
+
+		foreach ($this->model_modification_gelato_order->getRows($order_id) as $row) {
+			if (!in_array($row['status'], GelatoSync::CLOSED, true)) {
+				$this->model_modification_gelato_order->unlock($order_id);
+
+				$this->session->data['error'] = $this->language->get('error_order_sent');
+
+				$this->redirect($back);
+			}
+		}
+
+		$type = ($this->config->get('gelato_order_mode') === 'order') ? 'order' : 'draft';
+		$reference = 'NC' . $order_id . '-' . strtoupper(bin2hex(random_bytes(4)));
+		$token = bin2hex(random_bytes(24));
+		$method = mb_substr($this->decode($this->posted('shipment_method')), 0, 128, 'UTF-8');
+
+		if (!preg_match('/^[A-Za-z0-9_\-.]*$/', $method)) {
+			$method = '';
+		}
+
+		set_time_limit(300);
+
+		// The print files
+		$items = [];
+		$refs = [];
+
+		try {
+			$renderer = $this->renderer();
+			$folder = GelatoSync::makeFolder($token);
+			$number = 0;
+
+			foreach ($lines as $line) {
+				$files = [];
+
+				foreach ($line['areas'] as $area) {
+					if (file_put_contents($folder . $number . '.png', $renderer->png($renderer->render($area['area'], $area['elements']))) === false) {
+						throw new \RuntimeException(sprintf($this->language->get('error_write_print'), 'system/' . GelatoSync::PRINT_FOLDER));
+					}
+
+					$files[] = ['type' => $area['area']['file_type'], 'url' => $catalog . 'gelato_file.php?t=' . $token . '&f=' . $number];
+
+					$number++;
+				}
+
+				$items[] = [
+					'itemReferenceId' => $reference . '-' . $line['order_product_id'],
+					'productUid'      => $line['product_uid'],
+					'quantity'        => $line['quantity'],
+					'files'           => $files
+				];
+
+				if ($line['ref'] !== '') {
+					$refs[] = $line['ref'];
+				}
+			}
+		} catch (\RuntimeException $e) {
+			GelatoSync::deleteFiles($token);
+
+			$this->model_modification_gelato_order->unlock($order_id);
+
+			$this->orderPage($order, [$e->getMessage()], $values);
+
+			return;
+		}
+
+		$request = [
+			'orderType'           => $type,
+			'orderReferenceId'    => $reference,
+			'customerReferenceId' => (int)$order['customer_id'] ? 'customer-' . (int)$order['customer_id'] : 'guest-' . $order_id,
+			'currency'            => (string)$this->config->get('gelato_currency'),
+			'items'               => $items,
+			'shippingAddress'     => $recipient
+		];
+
+		if ($method !== '') {
+			$request['shipmentMethodUid'] = $method;
+		}
+
+		// Saved first: if the answer is lost, the order can still be found by its reference
+		$gelato_order_id = $this->model_modification_gelato_order->addRow([
+			'order_id'        => $order_id,
+			'reference'       => $reference,
+			'order_type'      => $type,
+			'shipment_method' => $method,
+			'currency'        => (string)$this->config->get('gelato_currency'),
+			'token'           => $token,
+			'data'            => ['refs' => $refs, 'variants' => array_column($lines, 'variant_id', 'order_product_id'), 'recipient' => $recipient, 'items' => $items]
+		]);
+
+		try {
+			$answer = $this->client((string)$this->config->get('gelato_api_key'))->createOrder($request);
+
+			if (empty($answer['id'])) {
+				throw new \Exception($this->language->get('error_order_answer'), 200);
+			}
+
+			$sync->apply($sync->getRow($gelato_order_id), $answer);
+
+			$this->session->data['success'] = $this->language->get(($type === 'draft') ? 'text_success_draft' : 'text_success_order');
+		} catch (\Exception $e) {
+			$code = (int)$e->getCode();
+			$message = mb_substr($this->apiError($e), 0, 255, 'UTF-8');
+
+			if (($code >= 400) && ($code < 500) && ($code !== 408)) {
+				// Refused, so nothing was ordered
+				GelatoSync::deleteFiles($token);
+
+				$sync->update($gelato_order_id, ['status' => 'error', 'token' => '', 'message' => $message]);
+
+				$this->session->data['error'] = htmlspecialchars($message, ENT_QUOTES, 'UTF-8');
+			} else {
+				$sync->update($gelato_order_id, ['status' => 'unknown', 'message' => $message]);
+
+				$this->session->data['error'] = $this->language->get('error_order_unknown');
+			}
+		}
+
+		$this->model_modification_gelato_order->unlock($order_id);
+
+		$this->redirect($back);
+	}
+
+	/**
+	 * Send a draft to production.
+	 *
+	 * @return void
+	 */
+	public function orderConfirm(): void {
+		$this->orderAction('confirm');
+	}
+
+	/**
+	 * Cancel at Gelato.
+	 *
+	 * @return void
+	 */
+	public function orderCancel(): void {
+		$this->orderAction('cancel');
+	}
+
+	/**
+	 * Ask Gelato how the order stands.
+	 *
+	 * @return void
+	 */
+	public function orderRefresh(): void {
+		$this->orderAction('refresh');
+	}
+
+	/**
+	 * Print file of one line of a shop order, as it would be sent.
+	 *
+	 * @return void
+	 */
+	public function orderPrint(): void {
+		$order = $this->requestedOrder();
+		$back = $this->link('modification/gelato/order', '&order_id=' . (int)$order['order_id']);
+
+		$line_id = (int)($this->request->get['line'] ?? 0);
+		$index = (int)($this->request->get['area'] ?? 0);
+		$variant = (int)($this->request->get['variant'] ?? 0);
+
+		foreach ($this->orderLines($order, [$line_id => $variant]) as $line) {
+			if (($line['order_product_id'] !== $line_id) || !isset($line['areas'][$index])) {
+				continue;
+			}
+
+			try {
+				$renderer = $this->renderer();
+
+				$png = $renderer->png($renderer->render($line['areas'][$index]['area'], $line['areas'][$index]['elements']));
+			} catch (\RuntimeException $e) {
+				$this->session->data['error'] = htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8');
+
+				$this->redirect($back);
+			}
+
+			$this->response->addHeader('Content-Type: image/png');
+			$this->response->addHeader('Content-Disposition: attachment; filename="gelato-order-' . (int)$order['order_id'] . '-' . $line_id . '-' . ($index + 1) . '.png"');
+			$this->response->addHeader('Content-Length: ' . strlen($png));
+			$this->response->setOutput($png);
+
+			return;
+		}
+
+		$this->redirect($back);
+	}
+
+	/**
+	 * Confirm, cancel or refresh an order already sent.
+	 *
+	 * @param string $action
+	 *
+	 * @return void
+	 */
+	private function orderAction(string $action): void {
+		$order = $this->requestedOrder();
+		$order_id = (int)$order['order_id'];
+		$back = $this->link('modification/gelato/order', '&order_id=' . $order_id);
+
+		if (($this->request->server['REQUEST_METHOD'] !== 'POST') || !$this->orderPermission()) {
+			$this->redirect($back);
+		}
+
+		require_once DIR_SYSTEM . 'dropship/gelato.php';
+		require_once DIR_SYSTEM . 'dropship/gelato_sync.php';
+
+		$sync = new GelatoSync($this->db);
+
+		$row = $sync->getRow((int)($this->request->post['gelato_order_id'] ?? 0));
+
+		if (!$row || ((int)$row['order_id'] !== $order_id)) {
+			$this->redirect($back);
+		}
+
+		if (!$this->model_modification_gelato_order->lock($order_id)) {
+			$this->session->data['error'] = $this->language->get('error_order_busy');
+
+			$this->redirect($back);
+		}
+
+		// Read again now that nobody else can change it
+		$row = $sync->getRow((int)$row['gelato_order_id']);
+
+		try {
+			$client = $this->client((string)$this->config->get('gelato_api_key'));
+
+			if (($action === 'confirm') && ($row['order_type'] === 'draft') && ($row['gelato_id'] !== '') && !in_array($row['status'], GelatoSync::CLOSED, true)) {
+				$answer = $client->submitDraft((string)$row['gelato_id']);
+
+				// Written at once, so the button cannot send it a second time even if the next call fails
+				$sync->update((int)$row['gelato_order_id'], ['order_type' => 'order', 'status' => 'created']);
+
+				if (!empty($answer['id'])) {
+					$sync->apply($sync->getRow((int)$row['gelato_order_id']), $answer);
+				}
+
+				$this->session->data['success'] = $this->language->get('text_success_order');
+			} elseif (($action === 'cancel') && ($row['gelato_id'] !== '') && !in_array($row['status'], GelatoSync::CLOSED, true)) {
+				$client->cancelOrder((string)$row['gelato_id']);
+
+				$sync->update((int)$row['gelato_order_id'], ['status' => 'canceled', 'message' => '']);
+
+				$this->session->data['success'] = $this->language->get('text_success_cancel');
+			} elseif ($action === 'refresh') {
+				try {
+					$sync->refresh($row, $client);
+
+					$this->session->data['success'] = $this->language->get('text_success_refresh');
+				} catch (\Exception $e) {
+					// A draft deleted in the Gelato dashboard is gone for good
+					if (((int)$e->getCode() !== 404) || ($row['order_type'] !== 'draft') || ($row['gelato_id'] === '')) {
+						throw $e;
+					}
+
+					$sync->update((int)$row['gelato_order_id'], ['status' => 'canceled', 'message' => $this->language->get('text_draft_gone')]);
+
+					$this->session->data['success'] = $this->language->get('text_draft_gone');
+				}
+			}
+		} catch (\Exception $e) {
+			$this->session->data['error'] = htmlspecialchars($this->apiError($e), ENT_QUOTES, 'UTF-8') . (($action === 'cancel') ? ' ' . $this->language->get('error_order_cancel') : '');
+		}
+
+		$sync->cleanFiles();
+
+		$this->model_modification_gelato_order->unlock($order_id);
+
+		$this->redirect($back);
+	}
+
+	/**
+	 * @return array<string, mixed>  The shop order named in the address, back to the list when there is none
+	 */
+	private function requestedOrder(): array {
+		$this->language->load('modification/' . $this->name);
+
+		$this->load->model('modification/gelato');
+
+		if (!$this->model_modification_gelato->tablesExist()) {
+			$this->redirect($this->link('modification/gelato'));
+		}
+
+		$this->loadDesigns();
+		$this->load->model('modification/gelato_order');
+
+		$order = [];
+
+		if ($this->user->hasPermission('access', 'modification/' . $this->name)) {
+			$order = $this->model_modification_gelato_order->getOrder((int)($this->request->get['order_id'] ?? 0));
+		}
+
+		if (!$order) {
+			$this->session->data['error'] = $this->language->get('error_order');
+
+			$this->redirect($this->link('modification/gelato', '&tab=orders'));
+		}
+
+		return $order;
+	}
+
+	private function orderPermission(): bool {
+		if ($this->user->hasPermission('modify', 'modification/' . $this->name)) {
+			return true;
+		}
+
+		$this->session->data['error'] = $this->language->get('error_permission');
+
+		return false;
+	}
+
+	/**
+	 * @param array<string, mixed>  $order
+	 * @param array<int, string>    $errors  Plain text
+	 * @param array<string, string> $values  Recipient as typed, empty to take it from the order
+	 *
+	 * @return void
+	 */
+	private function orderPage(array $order, array $errors, array $values): void {
+		require_once DIR_SYSTEM . 'dropship/gelato_render.php';
+		require_once DIR_SYSTEM . 'dropship/gelato_sync.php';
+
+		$order_id = (int)$order['order_id'];
+		$escape = fn($value) => htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+
+		$this->document->setTitle($this->language->get('heading_title'));
+		$this->document->addStyle('view/stylesheet/gelato.css');
+
+		$this->loadTexts([
+			'text_order_title', 'text_order_info', 'text_order_info_order', 'text_sent_title', 'text_previous', 'text_choose_variant',
+			'text_get_price', 'text_cheapest', 'text_not_sendable', 'text_confirm_production', 'text_confirm_cancel', 'text_confirm_order',
+			'column_product', 'column_quantity', 'column_print_variant', 'column_proof', 'column_reference', 'column_date', 'column_status',
+			'entry_shipping_address', 'entry_first_name', 'entry_last_name', 'entry_company', 'entry_address_1', 'entry_address_2',
+			'entry_city', 'entry_postcode', 'entry_state', 'entry_country_code', 'entry_email', 'entry_phone', 'entry_delivery',
+			'entry_gelato_id', 'entry_type', 'entry_payment', 'entry_cost', 'entry_tracking', 'entry_shop_order', 'entry_customer',
+			'entry_order_status', 'help_delivery', 'help_state', 'button_quote', 'button_send_draft', 'button_send_order',
+			'button_production', 'button_cancel_gelato', 'button_refresh', 'button_download', 'button_view_order', 'button_cancel',
+			'button_production_title', 'button_cancel_gelato_title', 'button_send_order_title', 'button_dashboard'
+		]);
+
+		$this->flash();
+
+		if ($errors) {
+			$this->data['error_warning'] = implode('<br />', array_map(fn($error) => $escape($this->decode($error)), $errors));
+		}
+
+		$current = [];
+		$previous = [];
+
+		foreach ($this->model_modification_gelato_order->getRows($order_id) as $row) {
+			$tracking = [];
+
+			foreach ((array)json_decode((string)$row['tracking'], true) as $code => $url) {
+				$tracking[] = ['code' => $escape($code), 'url' => $escape($url)];
+			}
+
+			$entry = [
+				'gelato_order_id' => (int)$row['gelato_order_id'],
+				'reference'       => $escape($row['reference']),
+				'gelato_id'       => $escape($row['gelato_id']),
+				'type'            => $this->language->get(($row['order_type'] === 'draft') ? 'text_type_draft' : 'text_type_order'),
+				'status'          => $this->statusText((string)$row['status']),
+				'payment'         => $escape(str_replace('_', ' ', $row['financial_status'])),
+				'delivery'        => $escape($row['shipment_method']),
+				'cost'            => ($row['total'] !== null) ? $this->money($row['total']) . ' ' . $escape($row['currency']) : '',
+				'tracking'        => $tracking,
+				'message'         => $escape($row['message']),
+				'date'            => $escape($row['date_added']),
+				'can_confirm'     => ($row['order_type'] === 'draft') && ($row['gelato_id'] !== '') && !in_array($row['status'], GelatoSync::CLOSED, true),
+				'can_cancel'      => ($row['gelato_id'] !== '') && !in_array($row['status'], array_merge(GelatoSync::CLOSED, GelatoSync::FILES_DONE, ['in_production', 'printed']), true),
+				'can_refresh'     => !in_array($row['status'], ['error'], true)
+			];
+
+			if (!$current && !in_array($row['status'], GelatoSync::CLOSED, true)) {
+				$current = $entry;
+			} else {
+				$previous[] = $entry;
+			}
+		}
+
+		$this->data['current'] = $current;
+		$this->data['previous'] = $previous;
+
+		$cancelled = in_array((int)$order['order_status_id'], GelatoRender::cancelledStatuses($this->db, $this->config->get('gelato_cancel_statuses')), true);
+
+		$this->data['can_send'] = !$current;
+		$this->data['order_cancelled'] = $cancelled ? $this->language->get('error_order_cancelled') : '';
+		$this->data['send_type'] = ($this->config->get('gelato_order_mode') === 'order') ? 'order' : 'draft';
+
+		$this->data['lines'] = [];
+
+		// Without a choice just made, show the variants of the last time the order was sent
+		$chosen = [];
+
+		if (!isset($this->request->post['variant'])) {
+			$rows = $this->model_modification_gelato_order->getRows($order_id);
+
+			if ($rows) {
+				$data = (array)json_decode((string)$rows[0]['data'], true);
+				$chosen = array_map('intval', (array)($data['variants'] ?? []));
+			}
+		}
+
+		foreach ($this->orderLines($order, $chosen) as $line) {
+			$areas = [];
+
+			foreach ($line['areas'] as $index => $area) {
+				$proof = '';
+				$problem = '';
+
+				try {
+					$renderer = $this->renderer();
+
+					$proof = 'data:image/png;base64,' . base64_encode($renderer->png($renderer->render($area['area'], $area['elements'], ['dpi' => $this->proofDpi($area['area'])])));
+				} catch (\RuntimeException $e) {
+					$problem = $escape($e->getMessage());
+				}
+
+				$areas[] = [
+					'name'     => $escape($this->decode((string)$area['area']['name'])),
+					'proof'    => $proof,
+					'error'    => $problem,
+					'download' => $this->link('modification/gelato/orderPrint', '&order_id=' . $order_id . '&line=' . $line['order_product_id'] . '&area=' . $index . '&variant=' . $line['variant_id'])
+				];
+			}
+
+			$this->data['lines'][] = [
+				'order_product_id' => $line['order_product_id'],
+				'name'             => $line['name'],
+				'quantity'         => $line['quantity'],
+				'ref'              => $line['ref'],
+				'variants'         => $line['variants'],
+				'variant_id'       => $line['variant_id'],
+				'error'            => $escape($line['error']),
+				'areas'            => $areas
+			];
+		}
+
+		if (!$values) {
+			$values = $this->recipientValues($order);
+		}
+
+		$this->data['recipient'] = array_map($escape, $values);
+		$this->data['order_id'] = $order_id;
+		$this->data['customer'] = $order['firstname'] . ' ' . $order['lastname'];
+		$this->data['order_status'] = $order['order_status'];
+
+		$this->data['dashboard'] = self::DASHBOARD_URL;
+		$this->data['reload'] = $this->link('modification/gelato/order', '&order_id=' . $order_id);
+		$this->data['view_order'] = $this->link('sale/order/info', '&order_id=' . $order_id);
+		$this->data['quote'] = html_entity_decode($this->link('modification/gelato/orderQuote', '&order_id=' . $order_id), ENT_QUOTES, 'UTF-8');
+		$this->data['send'] = $this->link('modification/gelato/orderSend', '&order_id=' . $order_id);
+		$this->data['confirm_url'] = $this->link('modification/gelato/orderConfirm', '&order_id=' . $order_id);
+		$this->data['cancel_url'] = $this->link('modification/gelato/orderCancel', '&order_id=' . $order_id);
+		$this->data['refresh_url'] = $this->link('modification/gelato/orderRefresh', '&order_id=' . $order_id);
+		$this->data['cancel'] = $this->link('modification/gelato', '&tab=orders');
+
+		$this->output('modification/gelato_order.tpl');
+	}
+
+	private function statusText(string $status): string {
+		$key = 'text_state_' . $status;
+		$text = $this->language->get($key);
+
+		return ($text !== $key) ? $text : htmlspecialchars(ucfirst(str_replace('_', ' ', $status)), ENT_QUOTES, 'UTF-8');
+	}
+
+	/**
+	 * What has to be printed for each Gelato line of a shop order.
+	 *
+	 * @param array<string, mixed> $order
+	 * @param array<int, int>      $chosen  Variant by order line, the posted choice is used when empty
+	 *
+	 * @return array<int, array<string, mixed>>  The line with variants, product_uid, areas (area, elements) and error
+	 */
+	private function orderLines(array $order, array $chosen = []): array {
+		require_once DIR_SYSTEM . 'dropship/gelato_render.php';
+
+		if (!$chosen) {
+			$posted = $this->request->post['variant'] ?? [];
+			$chosen = is_array($posted) ? array_map('intval', $posted) : [];
+		}
+
+		$lines = [];
+
+		foreach ($this->model_modification_gelato_order->getLines((int)$order['order_id']) as $line) {
+			$line += ['variants' => [], 'product_uid' => '', 'areas' => [], 'error' => ''];
+
+			$design = $this->model_modification_gelato_design->getDesign($line['design_id']);
+
+			if (!$design) {
+				$line['error'] = $this->language->get('error_line_design');
+				$lines[] = $line;
+
+				continue;
+			}
+
+			$variants = [];
+
+			foreach ($this->model_modification_gelato->getVariants((int)$design['base_id']) as $variant) {
+				$variants[(int)$variant['variant_id']] = $variant;
+				$line['variants'][(int)$variant['variant_id']] = $variant['label'] ?: htmlspecialchars((string)$variant['product_uid'], ENT_QUOTES, 'UTF-8');
+			}
+
+			$variant_id = !empty($chosen[$line['order_product_id']]) ? (int)$chosen[$line['order_product_id']] : $line['variant_id'];
+
+			if (!$variant_id && (count($variants) === 1)) {
+				$variant_id = (int)array_key_first($variants);
+			}
+
+			$line['variant_id'] = isset($variants[$variant_id]) ? $variant_id : 0;
+
+			if ($line['variant_id']) {
+				$line['product_uid'] = (string)$variants[$line['variant_id']]['product_uid'];
+			} else {
+				$line['error'] = $this->language->get('error_line_variant');
+			}
+
+			try {
+				$line['areas'] = $this->lineAreas($line, $design);
+			} catch (\RuntimeException $e) {
+				$line['error'] = $e->getMessage();
+			}
+
+			$lines[] = $line;
+		}
+
+		return $lines;
+	}
+
+	/**
+	 * Print areas of one order line with what goes on them.
+	 *
+	 * @param array<string, mixed> $line
+	 * @param array<string, mixed> $design
+	 *
+	 * @return array<int, array<string, mixed>>
+	 */
+	private function lineAreas(array $line, array $design): array {
+		$base_areas = $this->model_modification_gelato->getAreas((int)$design['base_id']);
+		$general = $this->generalAreas((int)$design['base_id']);
+		$list = [];
+
+		if ($line['ref'] !== '') {
+			// What the customer made, as saved when it went into the cart
+			$record = $this->model_modification_gelato->getPersonalisationByRef($line['ref']);
+
+			if (!$record) {
+				throw new \RuntimeException(sprintf($this->language->get('error_line_personal'), $line['ref']));
+			}
+
+			$snapshot = (array)json_decode((string)$record['data'], true);
+
+			foreach (array_keys((array)($snapshot['areas'] ?? [])) as $index) {
+				[$area, $elements] = $this->savedArea($snapshot, (int)$index, $line['ref']);
+
+				$list[] = ['area' => $area, 'elements' => $elements];
+			}
+		} else {
+			$elements = $this->model_modification_gelato_design->getElements((int)$design['design_id']);
+
+			if ($this->isPersonal($elements)) {
+				throw new \RuntimeException($this->language->get('error_line_no_personal'));
+			}
+
+			foreach ($general as $area_id => $area) {
+				$on_area = $this->areaElements($elements, $area_id);
+
+				if (!$on_area) {
+					continue;
+				}
+
+				$this->checkArtwork($on_area);
+
+				$drawn = $this->drawable($on_area, false);
+
+				// An empty artwork or text puts nothing on the area
+				if (array_filter($drawn, fn($element) => !empty($element['file']) || (($element['text'] ?? '') !== ''))) {
+					$list[] = ['area' => $area + ['area_id' => $area_id], 'elements' => $drawn];
+				}
+			}
+		}
+
+		if (!$list) {
+			throw new \RuntimeException($this->language->get('error_line_empty'));
+		}
+
+		$types = [];
+
+		foreach ($list as $key => $entry) {
+			$type = (string)$entry['area']['file_type'];
+
+			// A variant may have the same print area in another size
+			foreach ($base_areas as $area) {
+				if ($line['variant_id'] && ((int)$area['variant_id'] === $line['variant_id']) && ((string)$area['file_type'] === $type)) {
+					$list[$key] = ['area' => $area, 'elements' => GelatoRender::fitElements($entry['area'], $entry['elements'], $area)];
+				}
+			}
+
+			if (isset($types[$type])) {
+				throw new \RuntimeException(sprintf($this->language->get('error_line_types'), $type));
+			}
+
+			$types[$type] = true;
+		}
+
+		return $list;
+	}
+
+	/**
+	 * Delivery address as plain text: what was typed, otherwise what the shop order holds.
+	 *
+	 * @param array<string, mixed> $order
+	 *
+	 * @return array<string, string>
+	 */
+	private function recipientValues(array $order): array {
+		$posted = $this->request->post['recipient'] ?? null;
+		$iso = strtoupper((string)$order['shipping_iso']);
+		$phone = trim($this->decode((string)$order['telephone']));
+
+		$values = [
+			'first_name' => $order['shipping_firstname'],
+			'last_name'  => $order['shipping_lastname'],
+			'company'    => $order['shipping_company'],
+			'address_1'  => $order['shipping_address_1'],
+			'address_2'  => $order['shipping_address_2'],
+			'city'       => $order['shipping_city'],
+			'postcode'   => $order['shipping_postcode'],
+			'state'      => in_array($iso, ['AU', 'CA', 'US'], true) ? $order['shipping_zone_code'] : '',
+			'country'    => $iso,
+			'email'      => $order['email'],
+			'phone'      => preg_match('/^\+?[0-9 ()\-]{6,25}$/', $phone) ? $phone : ''
+		];
+
+		foreach ($values as $key => $value) {
+			if (is_array($posted)) {
+				$value = is_string($posted[$key] ?? null) ? $posted[$key] : '';
+			}
+
+			$values[$key] = trim($this->decode((string)$value));
+		}
+
+		return $values;
+	}
+
+	/**
+	 * Delivery address as Gelato wants it.
+	 *
+	 * @param array<string, string> $values
+	 * @param array<int, string>    $errors  Filled with what is wrong, nothing is cut short without saying
+	 *
+	 * @return array<string, string>
+	 */
+	private function recipient(array $values, array &$errors): array {
+		$fields = [
+			'first_name' => ['firstName', 25, true],
+			'last_name'  => ['lastName', 25, true],
+			'company'    => ['companyName', 60, false],
+			'address_1'  => ['addressLine1', 35, true],
+			'address_2'  => ['addressLine2', 35, false],
+			'city'       => ['city', 30, true],
+			'postcode'   => ['postCode', 15, true],
+			'state'      => ['state', 35, false],
+			'country'    => ['country', 2, true],
+			'email'      => ['email', 96, true],
+			'phone'      => ['phone', 25, false]
+		];
+
+		$recipient = [];
+
+		foreach ($fields as $key => [$name, $length, $required]) {
+			$value = $values[$key] ?? '';
+			$label = $this->language->get('entry_' . (($key === 'country') ? 'country_code' : $key));
+
+			if (($value === '') && $required) {
+				$errors[] = sprintf($this->language->get('error_field_required'), $label);
+			} elseif (mb_strlen($value, 'UTF-8') > $length) {
+				$errors[] = sprintf($this->language->get('error_field_length'), $label, $length);
+			}
+
+			if ($value !== '') {
+				$recipient[$name] = $value;
+			}
+		}
+
+		$country = strtoupper($values['country'] ?? '');
+
+		if (($country !== '') && !preg_match('/^[A-Z]{2}$/', $country)) {
+			$errors[] = $this->language->get('error_field_country');
+		}
+
+		if (isset($recipient['country'])) {
+			$recipient['country'] = $country;
+		}
+
+		if (in_array($country, ['AU', 'CA', 'US'], true) && (($values['state'] ?? '') === '')) {
+			$errors[] = sprintf($this->language->get('error_field_required'), $this->language->get('entry_state'));
+		}
+
+		return $recipient;
+	}
+
+	/**
+	 * Address of the shop front, which Gelato uses to fetch the print files.
+	 */
+	private function catalogUrl(): string {
+		if (defined('HTTPS_CATALOG') && str_starts_with(HTTPS_CATALOG, 'https://')) {
+			return HTTPS_CATALOG;
+		}
+
+		return HTTP_CATALOG;
+	}
+
+	/**
+	 * Whether an address is only reachable on this computer or network.
+	 */
+	private function isLocalAddress(string $url): bool {
+		$host = strtolower((string)parse_url($url, PHP_URL_HOST));
+
+		return ($host === '') || !str_contains($host, '.') || (bool)preg_match('/(^127\.|^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|\.(test|local|localhost)$)/', $host);
 	}
 
 	/**
@@ -2005,6 +2925,7 @@ class ControllerModificationGelato extends Controller {
 		}
 
 		$this->model_modification_gelato_design->setProduct($design_id, $product_id);
+		$this->model_modification_gelato_design->linkProduct($product_id, $design_id, (count($chosen) === 1) ? (int)array_key_first($chosen) : 0);
 
 		return $product_id;
 	}

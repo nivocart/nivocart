@@ -15,6 +15,7 @@
     <div class="heading">
       <h1><img src="view/image/offer.png" alt="" /> <?php echo $heading_title; ?></h1>
       <div class="buttons">
+        <a href="<?php echo $dashboard; ?>" target="_blank" rel="noopener noreferrer" class="button ripple"><i class="fa fa-external-link"></i> &nbsp; <?php echo $button_dashboard; ?></a>
         <a onclick="$('#form').submit();" class="button-save ripple"><?php echo $button_save; ?></a>
         <a href="<?php echo $cancel; ?>" class="button-cancel ripple"><?php echo $button_cancel; ?></a>
       </div>
@@ -23,6 +24,7 @@
       <div id="tabs" class="htabs">
         <a href="#tab-products"><?php echo $tab_products; ?></a>
         <a href="#tab-designs"><?php echo $tab_designs; ?></a>
+        <a href="#tab-orders"><?php echo $tab_orders; ?></a>
         <a href="#tab-personal"><?php echo $tab_personal; ?></a>
         <a href="#tab-settings"><?php echo $tab_settings; ?></a>
       </div>
@@ -140,6 +142,42 @@
           </p>
         </form>
         <?php } ?>
+      </div>
+      <div id="tab-orders">
+        <div class="tooltip"><?php echo $text_orders_info; ?></div>
+        <table class="list">
+          <thead>
+            <tr>
+              <td class="left"><?php echo $column_order; ?></td>
+              <td class="left"><?php echo $column_date; ?></td>
+              <td class="left"><?php echo $column_customer; ?></td>
+              <td class="right"><?php echo $column_total; ?></td>
+              <td class="center"><?php echo $column_order_status; ?></td>
+              <td class="center"><?php echo $column_gelato_status; ?></td>
+              <td class="right"><?php echo $column_action; ?></td>
+            </tr>
+          </thead>
+          <tbody>
+          <?php if ($gelato_orders) { ?>
+            <?php foreach ($gelato_orders as $gelato_order) { ?>
+            <tr>
+              <td class="left">#<?php echo $gelato_order['order_id']; ?></td>
+              <td class="left"><?php echo $gelato_order['date']; ?></td>
+              <td class="left"><?php echo $gelato_order['customer']; ?></td>
+              <td class="right"><?php echo $gelato_order['total']; ?></td>
+              <td class="center"><?php echo $gelato_order['order_status']; ?></td>
+              <td class="center"><?php echo $gelato_order['status']; ?></td>
+              <td class="right"><a href="<?php echo $gelato_order['view']; ?>" class="button ripple"><?php echo $text_view; ?></a></td>
+            </tr>
+            <?php } ?>
+          <?php } else { ?>
+            <tr>
+              <td class="center" colspan="7"><?php echo $text_no_orders; ?></td>
+            </tr>
+          <?php } ?>
+          </tbody>
+        </table>
+        <div class="pagination"><?php echo $order_pagination; ?></div>
       </div>
       <div id="tab-personal">
         <div class="tooltip"><?php echo $text_personal_info; ?></div>
@@ -286,6 +324,10 @@
               <?php } ?>
               </div></td>
             </tr>
+            <tr>
+              <td><?php echo $entry_webhook; ?><span class="help"><?php echo $help_webhook; ?></span></td>
+              <td><input type="text" value="<?php echo $webhook_url; ?>" size="100" readonly="readonly" onclick="this.select();" /></td>
+            </tr>
           </table>
         </form>
       </div>
@@ -298,6 +340,10 @@ $('#tabs a').tabs();
 
 <?php if ($open_designs) { ?>
 $('#tabs a[href="#tab-designs"]').trigger('click');
+<?php } ?>
+
+<?php if ($open_orders) { ?>
+$('#tabs a[href="#tab-orders"]').trigger('click');
 <?php } ?>
 
 <?php if ($open_personal) { ?>

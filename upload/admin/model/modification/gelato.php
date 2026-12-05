@@ -11,7 +11,7 @@
  * @package NivoCart
  */
 class ModelModificationGelato extends Model {
-	private const TABLES = ['gelato_base', 'gelato_variant', 'gelato_base_area', 'gelato_design', 'gelato_design_element', 'gelato_option_map', 'gelato_personalisation'];
+	private const TABLES = ['gelato_base', 'gelato_variant', 'gelato_base_area', 'gelato_design', 'gelato_design_element', 'gelato_option_map', 'gelato_personalisation', 'gelato_order', 'gelato_product'];
 
 	/**
 	 * Check whether all tables of the modification exist.
@@ -151,6 +151,40 @@ class ModelModificationGelato extends Model {
 			KEY `status_date` (`status`,`date_modified`)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
+		$this->db->query("CREATE TABLE IF NOT EXISTS `" . DB_PREFIX . "gelato_order` (
+			`gelato_order_id` int NOT NULL AUTO_INCREMENT,
+			`order_id` int NOT NULL,
+			`reference` varchar(64) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL,
+			`gelato_id` varchar(64) NOT NULL DEFAULT '',
+			`order_type` varchar(8) NOT NULL DEFAULT 'draft',
+			`status` varchar(32) NOT NULL DEFAULT 'sending',
+			`financial_status` varchar(32) NOT NULL DEFAULT '',
+			`shipment_method` varchar(128) NOT NULL DEFAULT '',
+			`currency` varchar(3) NOT NULL DEFAULT '',
+			`total` decimal(15,4) DEFAULT NULL,
+			`token` varchar(48) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL DEFAULT '',
+			`data` mediumtext NOT NULL,
+			`tracking` text NOT NULL,
+			`message` varchar(255) NOT NULL DEFAULT '',
+			`date_added` datetime NOT NULL,
+			`date_modified` datetime NOT NULL,
+			PRIMARY KEY (`gelato_order_id`),
+			UNIQUE KEY `reference` (`reference`),
+			KEY `order_id` (`order_id`),
+			KEY `gelato_id` (`gelato_id`),
+			KEY `token` (`token`)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+
+		// Which design a shop product was made from, kept even when the design makes a new product later
+		$this->db->query("CREATE TABLE IF NOT EXISTS `" . DB_PREFIX . "gelato_product` (
+			`product_id` int NOT NULL,
+			`design_id` int NOT NULL,
+			`variant_id` int NOT NULL DEFAULT '0',
+			PRIMARY KEY (`product_id`)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+
+		$this->db->query("INSERT IGNORE INTO `" . DB_PREFIX . "gelato_product` (`product_id`, `design_id`, `variant_id`) SELECT `product_id`, `design_id`, '0' FROM `" . DB_PREFIX . "gelato_design` WHERE `product_id` > '0'");
+
 		$this->load->model('setting/setting');
 
 		if (!$this->model_setting_setting->getSetting('gelato')) {
@@ -169,6 +203,28 @@ class ModelModificationGelato extends Model {
 				'gelato_retention_delivered' => 60
 			]);
 		}
+
+		$this->webhookKey();
+	}
+
+	/**
+	 * The secret in the webhook address, made the first time it is needed.
+	 *
+	 * @return string
+	 */
+	public function webhookKey(): string {
+		$query = $this->db->query("SELECT `value` FROM `" . DB_PREFIX . "setting` WHERE `store_id` = '0' AND `group` = 'gelato' AND `key` = 'gelato_webhook_key'");
+
+		if ($query->num_rows && preg_match('/^[a-f0-9]{40}$/', (string)$query->row['value'])) {
+			return (string)$query->row['value'];
+		}
+
+		$key = bin2hex(random_bytes(20));
+
+		$this->db->query("DELETE FROM `" . DB_PREFIX . "setting` WHERE `store_id` = '0' AND `group` = 'gelato' AND `key` = 'gelato_webhook_key'");
+		$this->db->query("INSERT INTO `" . DB_PREFIX . "setting` SET `store_id` = '0', `group` = 'gelato', `key` = 'gelato_webhook_key', `value` = '" . $this->db->escape($key) . "', `serialized` = '0'");
+
+		return $key;
 	}
 
 	/**
@@ -182,6 +238,12 @@ class ModelModificationGelato extends Model {
 
 		foreach (glob(DIR_SYSTEM . GelatoRender::PERSONAL_FOLDER . '*', GLOB_ONLYDIR) ?: [] as $folder) {
 			GelatoRender::deletePersonalFolder(basename($folder));
+		}
+
+		require_once DIR_SYSTEM . 'dropship/gelato_sync.php';
+
+		foreach (glob(DIR_SYSTEM . GelatoSync::PRINT_FOLDER . '*', GLOB_ONLYDIR) ?: [] as $folder) {
+			GelatoSync::deleteFiles(basename($folder));
 		}
 
 		foreach (self::TABLES as $table) {
@@ -242,6 +304,17 @@ class ModelModificationGelato extends Model {
 		GelatoRender::deletePersonalFolder((string)$record['ref']);
 
 		$this->db->query("DELETE FROM `" . DB_PREFIX . "gelato_personalisation` WHERE `personalisation_id` = '" . (int)$personalisation_id . "'");
+	}
+
+	/**
+	 * @param string $ref
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function getPersonalisationByRef(string $ref): array {
+		$query = $this->db->query("SELECT * FROM `" . DB_PREFIX . "gelato_personalisation` WHERE `ref` = '" . $this->db->escape($ref) . "'");
+
+		return $query->num_rows ? $query->row : [];
 	}
 
 	/**

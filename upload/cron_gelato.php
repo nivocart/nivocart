@@ -6,6 +6,8 @@
  * needed: not ordered after the days set in the Gelato settings, or those days after the order was
  * completed or cancelled. Artwork and other pictures of the shop are never touched.
  *
+ * It also asks Gelato how open orders stand and deletes print files which are no longer needed.
+ *
  * Usage:
  *   php cron_gelato.php
  *
@@ -99,6 +101,22 @@ try {
 		$total = array_sum($deleted);
 
 		$message = 'Deleted: ' . $deleted['unordered'] . ' not ordered, ' . $deleted['delivered'] . ' after completed orders, ' . $deleted['cancelled'] . ' after cancelled orders, ' . $deleted['folders'] . ' left over folders.';
+
+		// Orders sent to Gelato: how they stand, and print files no longer needed
+		if ($db->query("SHOW TABLES LIKE '" . $db->escape(str_replace('_', '\_', DB_PREFIX . 'gelato_order')) . "'")->num_rows) {
+			require_once DIR_SYSTEM . 'dropship/gelato.php';
+			require_once DIR_SYSTEM . 'dropship/gelato_sync.php';
+
+			$sync = new GelatoSync($db);
+
+			if ((string)$config->get('gelato_api_key') !== '') {
+				$orders = $sync->refreshOpen(new Gelato((string)$config->get('gelato_api_key')));
+
+				$message .= ' Orders checked: ' . $orders['checked'] . ', not answered: ' . $orders['failed'] . '.';
+			}
+
+			$message .= ' Print file folders deleted: ' . $sync->cleanFiles() . '.';
+		}
 	}
 } catch (\Throwable $e) {
 	$status = 'error';
