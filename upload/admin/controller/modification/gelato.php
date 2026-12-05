@@ -86,7 +86,7 @@ class ControllerModificationGelato extends Controller {
 			'text_not_ordered', 'text_cleanup', 'text_cleanup_last', 'column_reference', 'column_date',
 			'column_summary', 'column_order', 'column_shop_product', 'text_view',
 			'tab_orders', 'text_orders_info', 'text_no_orders', 'column_customer', 'column_total', 'column_order_status',
-			'column_gelato_status', 'entry_webhook', 'help_webhook', 'button_dashboard'
+			'column_gelato_status', 'entry_webhook', 'help_webhook', 'entry_webhook_key', 'help_webhook_key', 'button_dashboard'
 		]);
 
 		$this->flash();
@@ -280,7 +280,17 @@ class ControllerModificationGelato extends Controller {
 		$this->data['order_pagination'] = $order_pagination->render();
 		$this->data['dashboard'] = self::DASHBOARD_URL;
 		$this->data['open_orders'] = (($this->request->get['tab'] ?? '') === 'orders');
-		$this->data['webhook_url'] = htmlspecialchars($this->catalogUrl() . 'gelato_webhook.php?key=' . $this->model_modification_gelato->webhookKey(), ENT_QUOTES, 'UTF-8');
+		$this->data['webhook_url'] = htmlspecialchars($this->catalogUrl() . 'gelato_webhook.php', ENT_QUOTES, 'UTF-8');
+		$this->data['webhook_key'] = $this->model_modification_gelato->webhookKey();
+
+		// Setup Reference panel, the same one the payment settings use
+		$language_data = $this->language->load('modification/' . $this->name);
+
+		$this->data['setup_title'] = $this->language->get('text_setup_title');
+		$this->data['setup_url_label'] = $this->language->get('text_setup_url_label');
+		$this->data['setup_url_hint'] = $this->language->get('text_setup_url_hint');
+		$this->data['setup_sections'] = $language_data['setup_sections'];
+		$this->data['setup_url'] = $this->catalogUrl() . 'gelato_webhook.php';
 
 		$this->data['blanks'] = $this->model_modification_gelato->getBases(0, 1000);
 

@@ -340,6 +340,7 @@ $_['column_gelato_status']       = 'Gelato';
 $_['column_quantity']            = 'Quantity';
 $_['column_proof']               = 'Print Files';
 $_['entry_webhook']              = 'Webhook Address';
+$_['entry_webhook_key']          = 'Webhook Key';
 $_['entry_shipping_address']     = 'Delivery Address';
 $_['entry_first_name']           = 'First Name';
 $_['entry_last_name']            = 'Last Name';
@@ -361,7 +362,8 @@ $_['entry_tracking']             = 'Tracking';
 $_['entry_shop_order']           = 'Shop Order';
 $_['entry_customer']             = 'Customer';
 $_['entry_order_status']         = 'Order Status';
-$_['help_webhook']               = 'Add it in the Gelato API Portal under Webhooks, for the order status, item status and tracking code events. It holds a secret key: keep it private.';
+$_['help_webhook']               = 'Gelato calls this address when an order changes. See the setup steps below.';
+$_['help_webhook_key']           = 'Secret. Enter it as the header value of the webhook, and keep it out of screenshots.';
 $_['help_delivery']              = 'Press Get Price to see the choices and what they cost.';
 $_['help_state']                 = 'Required for the USA, Canada and Australia.';
 $_['button_quote']               = 'Get Price';
@@ -396,3 +398,56 @@ $_['error_field_length']         = '%s is longer than %s characters, which Gelat
 $_['error_field_country']        = 'Country Code must be two letters.';
 $_['error_write_print']          = 'Could not write into %s, check the folder permissions.';
 $_['column_print_variant']           = 'Variant';
+
+// Setup Reference
+$_['text_setup_title']           = 'Gelato Setup Reference';
+$_['text_setup_url_label']       = 'Webhook URL';
+$_['text_setup_url_hint']        = 'Click to select';
+$_['setup_sections'] = [
+	[
+		'title' => 'Step 1 &mdash; Add your shop in the Gelato Dashboard',
+		'intro' => 'When Gelato asks you to select a store (Shopify, Etsy, API and so on), choose <strong>Manual</strong> and enter the name of your shop.',
+	],
+	[
+		'title' => 'Step 2 &mdash; Connect with an API key',
+		'intro' => 'Create the key in the Gelato Dashboard (<em>Developer &rarr; API Keys</em>), paste it into <strong>API Key</strong> above, press <strong>Test Connection</strong>, then <strong>Save</strong>.',
+	],
+	[
+		'title' => 'Step 3 &mdash; Create the webhook',
+		'intro' => 'Open <a href="https://dashboard.gelato.com/webhooks/create" target="_blank" rel="noopener noreferrer">dashboard.gelato.com/webhooks/create</a> and fill in the form as follows.',
+		'url'   => true,
+	],
+	[
+		'title' => 'Webhook form',
+		'rows'  => [
+			['Events', '<code>order_status_updated</code> <code>order_item_status_updated</code> <code>order_item_tracking_code_updated</code>'],
+			['Method', '<strong>HTTP POST</strong> (HTTP GET is refused)'],
+			['Authorization', 'Tick the authorization box and choose <strong>HTTP Header</strong>.'],
+			['Header Name', '<code>X-Gelato-Key</code>'],
+			['Header Value', 'The <strong>Webhook Key</strong> shown above. Do not press <em>Generate Key</em>, your shop would not know that value.'],
+			['Test', 'Press <em>Send Test Webhook</em>, leave <em>Item status</em> selected and press <em>Test Webhook</em>. The sample matches no order, so nothing changes. When it succeeds, press <strong>Create</strong>.'],
+		],
+	],
+	[
+		'title' => 'Step 4 &mdash; Add the cron job',
+		'intro' => 'Add the command shown on the <strong>Personalised</strong> tab as a daily cron job on your server. It checks open Gelato orders, deletes old customer photos and removes print files which are no longer needed.',
+	],
+	[
+		'title' => 'Step 5 &mdash; Send your first order',
+		'rows'  => [
+			['Order Mode', 'Leave it on draft. A draft is only produced after you press <strong>Send to Production</strong>.'],
+			['Send', 'Open the order in the <strong>Orders</strong> tab, check the print files and address, press <strong>Get Price</strong>, then <strong>Create Draft in Gelato</strong>.'],
+			['Payment', 'Gelato charges your Gelato account for goods sent to production, so set up a way to pay there first.'],
+			['Public shop', 'Gelato fetches the print files from your shop. It must be online, on HTTPS, and cannot be a local test site.'],
+		],
+	],
+	[
+		'title' => 'If the webhook test fails',
+		'rows'  => [
+			['401', 'The header name or value does not match. If both are right, your server may be dropping the header: untick the authorization box and use the Webhook URL followed by <code>?key=</code> and your Webhook Key.'],
+			['404', 'The URL is wrong, or <code>gelato_webhook.php</code> has not been uploaded.'],
+			['405', 'The method is not HTTP POST.'],
+			['500', 'Check <code>system/logs/gelato_webhook.log</code>.'],
+		],
+	],
+];

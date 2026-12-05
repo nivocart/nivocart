@@ -326,10 +326,15 @@
             </tr>
             <tr>
               <td><?php echo $entry_webhook; ?><span class="help"><?php echo $help_webhook; ?></span></td>
-              <td><input type="text" value="<?php echo $webhook_url; ?>" size="100" readonly="readonly" onclick="this.select();" /></td>
+              <td><input type="text" value="<?php echo $webhook_url; ?>" size="60" readonly="readonly" onclick="this.select();" /></td>
+            </tr>
+            <tr>
+              <td><?php echo $entry_webhook_key; ?><span class="help"><?php echo $help_webhook_key; ?></span></td>
+              <td><input type="text" value="<?php echo $webhook_key; ?>" size="60" readonly="readonly" onclick="this.select();" /></td>
             </tr>
           </table>
         </form>
+        <?php include(DIR_TEMPLATE . 'payment/setup_reference.tpl'); ?>
       </div>
     </div>
   </div>
