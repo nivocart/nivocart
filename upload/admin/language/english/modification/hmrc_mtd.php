@@ -6,7 +6,7 @@
  */
 
 // Heading
-$_['heading_title']               = 'HMRC Making Tax Digital';
+$_['heading_title']               = 'HMRC - Making Tax Digital';
 
 // Breadcrumb
 $_['text_modification']           = 'Modifications';
@@ -116,35 +116,35 @@ $_['button_back']                 = 'Back';
 // -----------------------------------------------------------------------
 // Success messages
 // -----------------------------------------------------------------------
-$_['text_success_save']           = 'Settings have been saved.';
-$_['text_success_disconnect']     = 'HMRC account disconnected.';
-$_['text_confirm_disconnect']     = 'Disconnect from HMRC?';
+$_['text_success_save']            = 'Settings have been saved.';
+$_['text_success_disconnect']      = 'HMRC account disconnected.';
+$_['text_confirm_disconnect']      = 'Disconnect from HMRC?';
 $_['text_confirm_disconnect_help'] = 'This removes the stored HMRC access tokens. You will need to click Connect to HMRC and sign in again to reconnect.';
-$_['text_success_obligations']    = 'Obligations fetched from HMRC and updated.';
-$_['text_success_submit']         = 'VAT return submitted successfully. Receipt stored.';
+$_['text_success_obligations']     = 'Obligations fetched from HMRC and updated.';
+$_['text_success_submit']          = 'VAT return submitted successfully. Receipt stored.';
 
 // -----------------------------------------------------------------------
 // Error messages
 // -----------------------------------------------------------------------
-$_['error_permission']            = 'Warning: You do not have permission to modify this modification.';
-$_['error_client_id']             = 'Client ID is required.';
-$_['error_client_secret']         = 'Client Secret is required.';
-$_['error_vrn']                   = 'VAT Registration Number (VRN) is required to use VAT MTD.';
-$_['error_vrn_format']            = 'VRN must be 9 digits (without the GB prefix).';
-$_['error_not_connected']         = 'You must connect to HMRC before performing this action.';
-$_['error_api']                   = 'HMRC API error: %s';
-$_['error_token_refresh']         = 'Could not refresh HMRC access token: %s';
-$_['error_finalised']             = 'You must confirm the declaration before submitting.';
-$_['error_vat_box']               = 'All VAT return boxes must contain a valid numeric value.';
-$_['error_credentials']           = 'Please save your Client ID and Client Secret before connecting.';
-$_['error_vrn_required']          = 'Please save a valid VRN before fetching obligations.';
-$_['error_nino_required']         = 'Please save a valid National Insurance Number before fetching ITSA periods.';
-$_['error_nino_format']           = 'National Insurance Number must be in the format AA999999A.';
-$_['error_itsa_box']              = 'All income and expense fields must contain a valid numeric value.';
-$_['error_itsa_period']           = 'The specified ITSA period could not be found.';
-$_['error_eops_finalised']        = 'You must confirm the EOPS declaration before submitting.';
-$_['error_declaration_finalised'] = 'You must confirm the Final Declaration before submitting.';
-$_['error_business_id']           = 'Could not retrieve your Self-Employment Business ID from HMRC. Ensure your NINO is correct and you have an active self-employment business registered with HMRC.';
+$_['error_permission']             = 'Warning: You do not have permission to modify this modification.';
+$_['error_client_id']              = 'Client ID is required.';
+$_['error_client_secret']          = 'Client Secret is required.';
+$_['error_vrn']                    = 'VAT Registration Number (VRN) is required to use VAT MTD.';
+$_['error_vrn_format']             = 'VRN must be 9 digits (without the GB prefix).';
+$_['error_not_connected']          = 'You must connect to HMRC before performing this action.';
+$_['error_api']                    = 'HMRC API error: %s';
+$_['error_token_refresh']          = 'Could not refresh HMRC access token: %s';
+$_['error_finalised']              = 'You must confirm the declaration before submitting.';
+$_['error_vat_box']                = 'All VAT return boxes must contain a valid numeric value.';
+$_['error_credentials']            = 'Please save your Client ID and Client Secret before connecting.';
+$_['error_vrn_required']           = 'Please save a valid VRN before fetching obligations.';
+$_['error_nino_required']          = 'Please save a valid National Insurance Number before fetching ITSA periods.';
+$_['error_nino_format']            = 'National Insurance Number must be in the format AA999999A.';
+$_['error_itsa_box']               = 'All income and expense fields must contain a valid numeric value.';
+$_['error_itsa_period']            = 'The specified ITSA period could not be found.';
+$_['error_eops_finalised']         = 'You must confirm the EOPS declaration before submitting.';
+$_['error_declaration_finalised']  = 'You must confirm the Final Declaration before submitting.';
+$_['error_business_id']            = 'Could not retrieve your Self-Employment Business ID from HMRC. Ensure your NINO is correct and you have an active self-employment business registered with HMRC.';
 
 // -----------------------------------------------------------------------
 // ITSA MTD tab
