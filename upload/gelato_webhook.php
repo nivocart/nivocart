@@ -48,10 +48,41 @@ try {
 	$id = (is_array($message) && isset($message['orderId']) && is_string($message['orderId'])) ? $message['orderId'] : '';
 	$reference = (is_array($message) && isset($message['orderReferenceId']) && is_string($message['orderReferenceId'])) ? $message['orderReferenceId'] : '';
 
-	$row = [];
+	// Anything which does not look like a Gelato order number or one of our references is left out
+	if (!preg_match('/^[A-Za-z0-9\-]{1,64}\z/', $id)) {
+		$id = '';
+	}
+
+	if (!preg_match('/^NC[0-9]{1,11}\-[A-F0-9]{8}\z/', $reference)) {
+		$reference = '';
+	}
+
+	$gelato_order_id = 0;
 
 	if (($id !== '') || ($reference !== '')) {
-		$query = $db->query("SELECT * FROM `" . DB_PREFIX . "gelato_order` WHERE " . ($id !== '' ? "`gelato_id` = '" . $db->escape($id) . "' OR " : "") . "`reference` = '" . $db->escape($reference) . "' LIMIT 1");
+		mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+
+		$link = new \mysqli(DB_HOSTNAME, DB_USERNAME, DB_PASSWORD, DB_DATABASE, (int)DB_PORT ?: 3306);
+		$link->set_charset('utf8mb4');
+
+		// A prepared statement: nothing from the message is part of the SQL text. An empty value matches nothing.
+		$statement = $link->prepare("SELECT `gelato_order_id` FROM `" . DB_PREFIX . "gelato_order` WHERE (? <> '' AND `gelato_id` = ?) OR (? <> '' AND `reference` = ?) LIMIT 1");
+		$statement->bind_param('ssss', $id, $id, $reference, $reference);
+		$statement->execute();
+		$statement->bind_result($found);
+
+		if ($statement->fetch()) {
+			$gelato_order_id = (int)$found;
+		}
+
+		$statement->close();
+		$link->close();
+	}
+
+	$row = [];
+
+	if ($gelato_order_id) {
+		$query = $db->query("SELECT * FROM `" . DB_PREFIX . "gelato_order` WHERE `gelato_order_id` = '" . (int)$gelato_order_id . "'");
 
 		$row = $query->num_rows ? $query->row : [];
 	}

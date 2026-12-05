@@ -7,7 +7,6 @@
  * @package NivoCart
  */
 class ModelModificationGelatoOrder extends Model {
-
 	/**
 	 * Confirmed shop orders with at least one Gelato product, newest first.
 	 *
