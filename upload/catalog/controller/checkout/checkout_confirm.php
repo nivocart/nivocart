@@ -51,6 +51,15 @@ class ControllerCheckoutCheckoutConfirm extends Controller {
 			$this->redirect($this->url->link('checkout/cart', '', 'SSL'));
 		}
 
+		// Guard — every personalised product still has its saved design and photos
+		if ($this->config->get('gelato_country')) {
+			$this->load->model('modification/gelato');
+
+			if ($this->model_modification_gelato->findCartProblem($this->cart->getProducts()) !== '') {
+				$this->redirect($this->url->link('checkout/cart', '', 'SSL'));
+			}
+		}
+
 		// Guard — shipping must be set if required
 		if ($this->cart->hasShipping() && empty($this->session->data['shipping_method'])) {
 			$this->redirect($this->url->link('checkout/checkout', '', 'SSL'));

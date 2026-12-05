@@ -23,6 +23,7 @@
       <div id="tabs" class="htabs">
         <a href="#tab-products"><?php echo $tab_products; ?></a>
         <a href="#tab-designs"><?php echo $tab_designs; ?></a>
+        <a href="#tab-personal"><?php echo $tab_personal; ?></a>
         <a href="#tab-settings"><?php echo $tab_settings; ?></a>
       </div>
       <div id="tab-products">
@@ -140,6 +141,54 @@
         </form>
         <?php } ?>
       </div>
+      <div id="tab-personal">
+        <div class="tooltip"><?php echo $text_personal_info; ?></div>
+        <table class="list">
+          <thead>
+            <tr>
+              <td class="left"><?php echo $column_reference; ?></td>
+              <td class="left"><?php echo $column_date; ?></td>
+              <td class="left"><?php echo $column_shop_product; ?></td>
+              <td class="left"><?php echo $column_summary; ?></td>
+              <td class="center"><?php echo $column_order; ?></td>
+              <td class="right"><?php echo $column_action; ?></td>
+            </tr>
+          </thead>
+          <tbody>
+          <?php if ($personalisations) { ?>
+            <?php foreach ($personalisations as $personalisation) { ?>
+            <tr>
+              <td class="left"><?php echo $personalisation['ref']; ?></td>
+              <td class="left"><?php echo $personalisation['date']; ?></td>
+              <td class="left"><?php echo $personalisation['product']; ?></td>
+              <td class="left"><?php echo $personalisation['summary']; ?></td>
+              <td class="center"><?php if ($personalisation['order_id']) { ?>
+                <a href="<?php echo $personalisation['order_url']; ?>">#<?php echo $personalisation['order_id']; ?></a>
+              <?php } else { ?>
+                <?php echo $text_not_ordered; ?>
+              <?php } ?></td>
+              <td class="right"><a href="<?php echo $personalisation['view']; ?>" class="button ripple"><?php echo $text_view; ?></a></td>
+            </tr>
+            <?php } ?>
+          <?php } else { ?>
+            <tr>
+              <td class="center" colspan="6"><?php echo $text_no_personalisations; ?></td>
+            </tr>
+          <?php } ?>
+          </tbody>
+        </table>
+        <div class="pagination"><?php echo $personal_pagination; ?></div>
+        <table class="form">
+          <tr>
+            <td><?php echo $text_cleanup; ?></td>
+            <td><code><?php echo $cron_command; ?></code></td>
+          </tr>
+          <tr>
+            <td><?php echo $text_cleanup_last; ?></td>
+            <td><?php echo $last_cleanup; ?></td>
+          </tr>
+        </table>
+      </div>
       <div id="tab-settings">
         <div class="tooltip"><?php echo $text_settings_info; ?></div>
         <form action="<?php echo $action; ?>" method="post" enctype="multipart/form-data" id="form">
@@ -224,6 +273,19 @@
                 <input type="text" name="gelato_retention_delivered" value="<?php echo $gelato_retention_delivered; ?>" size="5" />
               <?php } ?></td>
             </tr>
+            <tr>
+              <td><?php echo $entry_cancel_statuses; ?><span class="help"><?php echo $help_cancel_statuses; ?></span></td>
+              <td><div class="scrollbox">
+              <?php $class = 'odd'; ?>
+              <?php foreach ($order_statuses as $order_status) { ?>
+                <?php $class = ($class === 'even') ? 'odd' : 'even'; ?>
+                <div class="<?php echo $class; ?>">
+                  <input type="checkbox" name="gelato_cancel_statuses[]" value="<?php echo $order_status['order_status_id']; ?>" id="cancel-status-<?php echo $order_status['order_status_id']; ?>" class="checkbox"<?php if (in_array($order_status['order_status_id'], $cancel_statuses, true)) { ?> checked<?php } ?> />
+                  <label for="cancel-status-<?php echo $order_status['order_status_id']; ?>"><span></span> <?php echo $order_status['name']; ?></label>
+                </div>
+              <?php } ?>
+              </div></td>
+            </tr>
           </table>
         </form>
       </div>
@@ -236,6 +298,10 @@ $('#tabs a').tabs();
 
 <?php if ($open_designs) { ?>
 $('#tabs a[href="#tab-designs"]').trigger('click');
+<?php } ?>
+
+<?php if ($open_personal) { ?>
+$('#tabs a[href="#tab-personal"]').trigger('click');
 <?php } ?>
 
 <?php if ($settings_error) { ?>

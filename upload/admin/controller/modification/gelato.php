@@ -56,7 +56,8 @@ class ControllerModificationGelato extends Controller {
 				'gelato_quote_postcode'      => $this->posted('gelato_quote_postcode'),
 				'gelato_order_mode'          => $this->posted('gelato_order_mode') === 'order' ? 'order' : 'draft',
 				'gelato_retention_unordered' => (int)$this->posted('gelato_retention_unordered'),
-				'gelato_retention_delivered' => (int)$this->posted('gelato_retention_delivered')
+				'gelato_retention_delivered' => (int)$this->posted('gelato_retention_delivered'),
+				'gelato_cancel_statuses'     => $this->postedStatuses()
 			]);
 
 			$this->session->data['success'] = $this->language->get('text_success_settings');
@@ -76,8 +77,10 @@ class ControllerModificationGelato extends Controller {
 			'entry_country', 'entry_currency', 'entry_quote_city', 'entry_quote_postcode', 'entry_order_mode',
 			'entry_retention_unordered', 'entry_retention_delivered', 'help_api_key', 'help_test', 'help_country',
 			'help_currency', 'help_quote_address', 'help_order_mode', 'help_retention_unordered',
-			'help_retention_delivered', 'button_add', 'button_delete', 'button_delete_title', 'button_test',
-			'button_save', 'button_cancel'
+			'help_retention_delivered', 'entry_cancel_statuses', 'help_cancel_statuses', 'button_add', 'button_delete', 'button_delete_title', 'button_test',
+			'button_save', 'button_cancel', 'tab_personal', 'text_personal_info', 'text_no_personalisations',
+			'text_not_ordered', 'text_cleanup', 'text_cleanup_last', 'column_reference', 'column_date',
+			'column_summary', 'column_order', 'column_shop_product', 'text_view'
 		]);
 
 		$this->flash();
@@ -91,6 +94,28 @@ class ControllerModificationGelato extends Controller {
 		// Settings (posted values win so a failed save keeps what was typed). The API key is never sent back to the page
 		foreach (['gelato_country', 'gelato_currency', 'gelato_quote_city', 'gelato_quote_postcode', 'gelato_order_mode', 'gelato_retention_unordered', 'gelato_retention_delivered'] as $key) {
 			$this->data[$key] = $this->request->post[$key] ?? (string)$this->config->get($key);
+		}
+
+		// Order statuses which end an order as cancelled, the completed one has its own rule
+		require_once DIR_SYSTEM . 'dropship/gelato_render.php';
+
+		$this->load->model('localisation/order_status');
+
+		$this->data['order_statuses'] = [];
+
+		foreach ($this->model_localisation_order_status->getOrderStatuses() as $result) {
+			if ((int)$result['order_status_id'] !== (int)$this->config->get('config_complete_status_id')) {
+				$this->data['order_statuses'][] = [
+					'order_status_id' => (int)$result['order_status_id'],
+					'name'            => $result['name']
+				];
+			}
+		}
+
+		if ($this->request->server['REQUEST_METHOD'] === 'POST') {
+			$this->data['cancel_statuses'] = $this->postedStatuses();
+		} else {
+			$this->data['cancel_statuses'] = GelatoRender::cancelledStatuses($this->db, $this->config->get('gelato_cancel_statuses'));
 		}
 
 		$saved_key = (string)$this->config->get('gelato_api_key');
@@ -181,6 +206,38 @@ class ControllerModificationGelato extends Controller {
 		$design_pagination->url = $this->link('modification/gelato', '&tab=designs&dpage={page}');
 
 		$this->data['design_pagination'] = $design_pagination->render();
+
+		// What customers personalised
+		$personal_page = max(1, (int)($this->request->get['ppage'] ?? 1));
+
+		$this->data['personalisations'] = [];
+
+		foreach ($this->model_modification_gelato->getPersonalisations(($personal_page - 1) * $limit, $limit) as $result) {
+			$this->data['personalisations'][] = [
+				'ref'       => $result['ref'],
+				'date'      => date($this->language->get('date_format_short'), strtotime((string)$result['date_added'])),
+				'product'   => (string)$result['product_name'],
+				'summary'   => htmlspecialchars((string)$result['summary'], ENT_QUOTES, 'UTF-8'),
+				'order_id'  => (int)$result['order_id'],
+				'order_url' => $result['order_id'] ? $this->link('sale/order/info', '&order_id=' . (int)$result['order_id']) : '',
+				'view'      => $this->link('modification/gelato/personal', '&personalisation_id=' . (int)$result['personalisation_id'])
+			];
+		}
+
+		$personal_pagination = new Pagination();
+		$personal_pagination->total = $this->model_modification_gelato->getTotalPersonalisations();
+		$personal_pagination->page = $personal_page;
+		$personal_pagination->limit = $limit;
+		$personal_pagination->text = $this->language->get('text_pagination');
+		$personal_pagination->url = $this->link('modification/gelato', '&tab=personal&ppage={page}');
+
+		$this->data['personal_pagination'] = $personal_pagination->render();
+
+		$last = $this->model_modification_gelato->getLastCleanUp();
+
+		$this->data['last_cleanup'] = $last ? $last['date_added'] . ' - ' . htmlspecialchars((string)$last['message'], ENT_QUOTES, 'UTF-8') : $this->language->get('text_cleanup_never');
+		$this->data['cron_command'] = htmlspecialchars('/usr/bin/php ' . str_replace('\\', '/', dirname(DIR_SYSTEM)) . '/cron_gelato.php', ENT_QUOTES, 'UTF-8');
+		$this->data['open_personal'] = (($this->request->get['tab'] ?? '') === 'personal');
 
 		$this->data['blanks'] = $this->model_modification_gelato->getBases(0, 1000);
 
@@ -478,6 +535,166 @@ class ControllerModificationGelato extends Controller {
 		$this->model_modification_gelato->install();
 
 		$this->redirect($this->link('modification/gelato'));
+	}
+
+	/**
+	 * One personalisation of a customer: preview and print files.
+	 *
+	 * @return void
+	 */
+	public function personal(): void {
+		$record = $this->requestedPersonalisation();
+
+		$this->document->setTitle($this->language->get('heading_title'));
+
+		$this->loadTexts([
+			'text_personal_title', 'text_personal_view_info', 'text_not_ordered', 'text_confirm_delete_personal',
+			'column_reference', 'column_date', 'column_summary', 'column_order', 'column_shop_product',
+			'entry_print_area', 'button_download', 'button_delete', 'button_delete_personal_title', 'button_cancel'
+		]);
+
+		$this->document->addStyle('view/stylesheet/gelato.css?v=' . (int)@filemtime(DIR_APPLICATION . 'view/stylesheet/gelato.css'));
+
+		$this->flash();
+
+		$this->data['ref'] = $record['ref'];
+		$this->data['date'] = $record['date_added'];
+		$this->data['product'] = (string)$record['product_name'];
+		$this->data['summary'] = htmlspecialchars((string)$record['summary'], ENT_QUOTES, 'UTF-8');
+		$this->data['order_id'] = (int)$record['order_id'];
+		$this->data['order_url'] = $record['order_id'] ? $this->link('sale/order/info', '&order_id=' . (int)$record['order_id']) : '';
+
+		$snapshot = (array)json_decode((string)$record['data'], true);
+
+		$this->data['areas'] = [];
+
+		foreach (array_keys($snapshot['areas'] ?? []) as $index) {
+			$row = [
+				'name'     => htmlspecialchars((string)$snapshot['areas'][$index]['name'], ENT_QUOTES, 'UTF-8'),
+				'proof'    => '',
+				'error'    => '',
+				'download' => $this->link('modification/gelato/personalPrint', '&personalisation_id=' . (int)$record['personalisation_id'] . '&area=' . (int)$index)
+			];
+
+			try {
+				$renderer = $this->renderer();
+
+				[$area, $elements] = $this->savedArea($snapshot, (int)$index, (string)$record['ref']);
+
+				$row['proof'] = 'data:image/png;base64,' . base64_encode($renderer->png($renderer->render($area, $elements, ['dpi' => $this->proofDpi($area), 'proof' => true])));
+			} catch (\RuntimeException $e) {
+				$row['error'] = htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8');
+			}
+
+			$this->data['areas'][] = $row;
+		}
+
+		$this->data['delete'] = $this->link('modification/gelato/personalDelete', '&personalisation_id=' . (int)$record['personalisation_id']);
+		$this->data['cancel'] = $this->link('modification/gelato', '&tab=personal');
+
+		$this->output('modification/gelato_personal.tpl');
+	}
+
+	/**
+	 * Download the print file of one print area of a personalisation, drawn from what was saved with the order.
+	 *
+	 * @return void
+	 */
+	public function personalPrint(): void {
+		$record = $this->requestedPersonalisation();
+
+		$snapshot = (array)json_decode((string)$record['data'], true);
+		$index = (int)($this->request->get['area'] ?? 0);
+
+		try {
+			if (!isset($snapshot['areas'][$index])) {
+				throw new \RuntimeException($this->language->get('error_personal'));
+			}
+
+			[$area, $elements] = $this->savedArea($snapshot, $index, (string)$record['ref']);
+
+			$renderer = $this->renderer();
+
+			$png = $renderer->png($renderer->render($area, $elements));
+		} catch (\RuntimeException $e) {
+			$this->session->data['error'] = htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8');
+
+			$this->redirect($this->link('modification/gelato/personal', '&personalisation_id=' . (int)$record['personalisation_id']));
+		}
+
+		$this->response->addHeader('Content-Type: image/png');
+		$this->response->addHeader('Content-Disposition: attachment; filename="gelato-' . $record['ref'] . '-' . ($index + 1) . '-' . preg_replace('/[^a-z0-9]+/', '-', strtolower((string)$area['file_type'])) . '.png"');
+		$this->response->addHeader('Content-Length: ' . strlen($png));
+		$this->response->setOutput($png);
+	}
+
+	/**
+	 * Delete a personalisation with the customer's photos.
+	 *
+	 * @return void
+	 */
+	public function personalDelete(): void {
+		$record = $this->requestedPersonalisation();
+
+		if ($this->request->server['REQUEST_METHOD'] === 'POST') {
+			if (!$this->user->hasPermission('modify', 'modification/' . $this->name)) {
+				$this->session->data['error'] = $this->language->get('error_permission');
+			} else {
+				$this->model_modification_gelato->deletePersonalisation((int)$record['personalisation_id']);
+
+				$this->session->data['success'] = $this->language->get('text_success_personal_delete');
+			}
+		}
+
+		$this->redirect($this->link('modification/gelato', '&tab=personal'));
+	}
+
+	/**
+	 * @return array<string, mixed>  The personalisation named in the address, back to the list when there is none
+	 */
+	private function requestedPersonalisation(): array {
+		$this->language->load('modification/' . $this->name);
+
+		$this->load->model('modification/gelato');
+
+		if (!$this->model_modification_gelato->tablesExist()) {
+			$this->redirect($this->link('modification/gelato'));
+		}
+
+		$record = [];
+
+		if ($this->user->hasPermission('access', 'modification/' . $this->name)) {
+			$record = $this->model_modification_gelato->getPersonalisation((int)($this->request->get['personalisation_id'] ?? 0));
+		}
+
+		if (!$record) {
+			$this->session->data['error'] = $this->language->get('error_personal');
+
+			$this->redirect($this->link('modification/gelato', '&tab=personal'));
+		}
+
+		return $record;
+	}
+
+	/**
+	 * Print area and elements of a saved personalisation. A picture which has gone must not just be left out.
+	 *
+	 * @param array<string, mixed> $snapshot
+	 *
+	 * @return array<int, array<mixed>>  area, elements
+	 */
+	private function savedArea(array $snapshot, int $index, string $ref): array {
+		require_once DIR_SYSTEM . 'dropship/gelato_render.php';
+
+		[$area, $elements] = GelatoRender::fromSnapshot($snapshot, $index, $ref);
+
+		foreach ($elements as $element) {
+			if (!empty($element['file']) && !is_file($element['file'])) {
+				throw new \RuntimeException(sprintf($this->language->get('error_artwork_missing'), basename($element['file'])));
+			}
+		}
+
+		return [$area, $elements];
 	}
 
 	/**
@@ -934,6 +1151,8 @@ class ControllerModificationGelato extends Controller {
 
 			$this->model_modification_gelato_design->saveElements($design_id, $this->postedElements());
 
+			$this->syncPersonalOption($design_id, $this->postedElements());
+
 			$this->session->data['success'] = $this->language->get('text_success_design');
 
 			if (!empty($this->request->post['apply'])) {
@@ -1198,6 +1417,31 @@ class ControllerModificationGelato extends Controller {
 		}
 
 		return false;
+	}
+
+	/**
+	 * Keep the shop product of a design in step: it carries the personalisation option only while
+	 * the customer has something to fill in or change.
+	 *
+	 * @param int                              $design_id
+	 * @param array<int, array<string, mixed>> $elements
+	 *
+	 * @return void
+	 */
+	private function syncPersonalOption(int $design_id, array $elements): void {
+		$design = $this->model_modification_gelato_design->getDesign($design_id);
+
+		if (empty($design['product_id']) || !$this->model_modification_gelato_design->productExists((int)$design['product_id'])) {
+			return;
+		}
+
+		$this->load->model('localisation/language');
+
+		$languages = array_map('intval', array_column($this->model_localisation_language->getLanguages(), 'language_id'));
+
+		$option_id = $this->model_modification_gelato_design->getPersonalOptionId(htmlspecialchars($this->language->get('text_personal_option'), ENT_QUOTES, 'UTF-8'), $languages);
+
+		$this->model_modification_gelato_design->setPersonalOption((int)$design['product_id'], $option_id, $this->isPersonal($elements));
 	}
 
 	/**
@@ -1738,6 +1982,16 @@ class ControllerModificationGelato extends Controller {
 			];
 		}
 
+		// What the customer types or uploads is tied to the cart line and order through an option
+		if ($this->isPersonal($elements)) {
+			$data['product_option'][] = [
+				'type'         => 'text',
+				'option_id'    => $this->model_modification_gelato_design->getPersonalOptionId(htmlspecialchars($this->language->get('text_personal_option'), ENT_QUOTES, 'UTF-8'), $languages),
+				'required'     => 1,
+				'option_value' => ''
+			];
+		}
+
 		unset($this->session->data['new_product_id']);
 
 		$this->model_catalog_product->addProduct($data);
@@ -1917,6 +2171,15 @@ class ControllerModificationGelato extends Controller {
 		$this->data['token'] = $this->session->data['token'];
 
 		$this->output('modification/gelato_base.tpl');
+	}
+
+	/**
+	 * The order statuses ticked in the settings.
+	 *
+	 * @return array<int, int>
+	 */
+	private function postedStatuses(): array {
+		return array_values(array_filter(array_map('intval', (array)($this->request->post['gelato_cancel_statuses'] ?? []))));
 	}
 
 	/**

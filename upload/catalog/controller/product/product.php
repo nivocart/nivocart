@@ -995,6 +995,20 @@ class ControllerProductProduct extends Controller {
 			// Update viewed
 			$this->model_catalog_product->updateViewed($product_id);
 
+			// Gelato personalisation: its own panel stands in for the option which carries the reference
+			$this->data['gelato_panel'] = '';
+
+			if ($this->config->get('gelato_country')) {
+				$this->load->model('modification/gelato');
+
+				$gelato = $this->model_modification_gelato->getSetup($product_id);
+
+				if ($gelato) {
+					$this->data['options'] = array_values(array_filter($this->data['options'], fn($option) => (int)$option['product_option_id'] !== $gelato['product_option_id']));
+					$this->data['gelato_panel'] = $this->getChild('modification/gelato/panel', ['setup' => $gelato]);
+				}
+			}
+
 			// Theme
 			$this->data['template'] = $this->config->get('config_template');
 

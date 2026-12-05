@@ -59,6 +59,16 @@ class ControllerCheckoutCheckout extends Controller {
 			}
 		}
 
+		// Gelato personalisation which is no longer saved, the cart page says which product
+		if ($this->config->get('gelato_country')) {
+			$this->load->model('modification/gelato');
+
+			if ($this->model_modification_gelato->findCartProblem($products) !== '') {
+				$this->redirect($this->url->link('checkout/cart', '', 'SSL'));
+				return;
+			}
+		}
+
 		// Clear any stale order/shipping session data on fresh page load
 		if (!isset($this->request->get['payment'])) {
 			unset($this->session->data['order_id']);

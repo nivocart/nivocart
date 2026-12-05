@@ -440,6 +440,7 @@
           <?php } ?>
         </div>
       <?php } ?>
+      <?php echo $gelato_panel ?? ''; ?>
       <div class="cart">
         <div>
         <?php if ($dob && $age_minimum > 0 && !$age_logged) { ?>

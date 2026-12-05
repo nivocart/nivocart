@@ -51,6 +51,11 @@
   width: 28px;
   height: 28px;
 }
+.gelato-proof img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
 .gelato-colour-button.ui-selectmenu-button.ui-button {
   width: 150px;
   box-sizing: border-box;

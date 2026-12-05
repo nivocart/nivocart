@@ -201,6 +201,54 @@ class ModelModificationGelatoDesign extends Model {
 	}
 
 	/**
+	 * The shop option whose value ties a cart line and order to the customer's personalisation,
+	 * made when it does not exist yet.
+	 *
+	 * @param string          $name       HTML encoded
+	 * @param array<int, int> $languages  Language IDs
+	 *
+	 * @return int  option_id
+	 */
+	public function getPersonalOptionId(string $name, array $languages): int {
+		$query = $this->db->query("SELECT m.option_id FROM `" . DB_PREFIX . "gelato_option_map` m INNER JOIN `" . DB_PREFIX . "option` o ON (o.option_id = m.option_id) WHERE m.variant_id = '0' AND m.base_id = '0'");
+
+		if ($query->num_rows) {
+			return (int)$query->row['option_id'];
+		}
+
+		$this->db->query("INSERT INTO `" . DB_PREFIX . "option` SET `type` = 'text', `sort_order` = '99'");
+
+		$option_id = (int)$this->db->getLastId();
+
+		foreach ($languages as $language_id) {
+			$this->db->query("INSERT INTO `" . DB_PREFIX . "option_description` SET `option_id` = '" . $option_id . "', `language_id` = '" . (int)$language_id . "', `name` = '" . $this->db->escape($name) . "'");
+		}
+
+		$this->db->query("REPLACE INTO `" . DB_PREFIX . "gelato_option_map` SET `variant_id` = '0', `base_id` = '0', `option_id` = '" . $option_id . "', `option_value_id` = '0'");
+
+		return $option_id;
+	}
+
+	/**
+	 * Give a product the personalisation option, or take it away, as its design asks.
+	 *
+	 * @param int  $product_id
+	 * @param int  $option_id
+	 * @param bool $personal
+	 *
+	 * @return void
+	 */
+	public function setPersonalOption(int $product_id, int $option_id, bool $personal): void {
+		$query = $this->db->query("SELECT `product_option_id` FROM `" . DB_PREFIX . "product_option` WHERE `product_id` = '" . (int)$product_id . "' AND `option_id` = '" . (int)$option_id . "'");
+
+		if ($personal && !$query->num_rows) {
+			$this->db->query("INSERT INTO `" . DB_PREFIX . "product_option` SET `product_id` = '" . (int)$product_id . "', `option_id` = '" . (int)$option_id . "', `option_value` = '', `required` = '1'");
+		} elseif (!$personal && $query->num_rows) {
+			$this->db->query("DELETE FROM `" . DB_PREFIX . "product_option` WHERE `product_id` = '" . (int)$product_id . "' AND `option_id` = '" . (int)$option_id . "'");
+		}
+	}
+
+	/**
 	 * @param int    $option_id
 	 *
 	 * @return string  Name of the option in the admin language

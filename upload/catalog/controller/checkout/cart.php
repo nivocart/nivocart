@@ -242,6 +242,19 @@ class ControllerCheckoutCart extends Controller {
 				$this->data['error_warning'] = '';
 			}
 
+			// Gelato personalisation which is no longer saved
+			if (!$this->data['error_warning'] && $this->config->get('gelato_country')) {
+				$this->load->model('modification/gelato');
+
+				$problem = $this->model_modification_gelato->findCartProblem($this->cart->getProducts());
+
+				if ($problem !== '') {
+					$this->language->load('modification/gelato');
+
+					$this->data['error_warning'] = sprintf($this->language->get('error_gelato_cart'), $problem);
+				}
+			}
+
 			if ($this->config->get('config_customer_price') && !$this->customer->isLogged()) {
 				$this->data['attention'] = sprintf($this->language->get('text_login'), $this->url->link('account/login', '', 'SSL'), $this->url->link('account/register', '', 'SSL'));
 			} else {
@@ -762,9 +775,51 @@ class ControllerCheckoutCart extends Controller {
 
 			$product_options = $this->model_catalog_product->getProductOptions($this->request->post['product_id']);
 
+			// Gelato personalisation: the value of its option is made here, never taken from the browser
+			$gelato = [];
+			$composed = [];
+
+			if ($this->config->get('gelato_country')) {
+				$this->load->model('modification/gelato');
+
+				$gelato = $this->model_modification_gelato->getSetup((int)$product_id);
+
+				if ($gelato) {
+					$personal_id = $gelato['product_option_id'];
+
+					unset($option[$personal_id]);
+
+					$product_options = array_filter($product_options, fn($product_option) => (int)$product_option['product_option_id'] !== $personal_id);
+
+					$this->language->load('modification/gelato');
+
+					if (!$gelato['available']) {
+						$json['error']['option'][$personal_id] = $this->language->get('error_gelato_unavailable');
+					} else {
+						$posted = $this->request->post['gelato'] ?? [];
+
+						$composed = $this->model_modification_gelato->compose($gelato, is_array($posted) ? $posted : [], true);
+
+						if ($composed['errors']) {
+							$json['error']['option'][$personal_id] = implode('<br />', $this->model_modification_gelato->errorMessages($composed['errors']));
+						}
+					}
+				}
+			}
+
 			foreach ($product_options as $product_option) {
 				if ($product_option['required'] && empty($option[$product_option['product_option_id']])) {
 					$json['error']['option'][$product_option['product_option_id']] = sprintf($this->language->get('error_required'), $product_option['name']);
+				}
+			}
+
+			if (!$json && $gelato) {
+				try {
+					$option[$gelato['product_option_id']] = $this->model_modification_gelato->saveCartRecord($gelato, $composed);
+				} catch (\Throwable $e) {
+					$this->log->write('Gelato add to cart: ' . $e->getMessage());
+
+					$json['error']['option'][$gelato['product_option_id']] = $this->language->get('error_gelato_upload');
 				}
 			}
 

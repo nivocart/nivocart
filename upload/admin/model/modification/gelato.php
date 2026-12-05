@@ -11,7 +11,7 @@
  * @package NivoCart
  */
 class ModelModificationGelato extends Model {
-	private const TABLES = ['gelato_base', 'gelato_variant', 'gelato_base_area', 'gelato_design', 'gelato_design_element', 'gelato_option_map'];
+	private const TABLES = ['gelato_base', 'gelato_variant', 'gelato_base_area', 'gelato_design', 'gelato_design_element', 'gelato_option_map', 'gelato_personalisation'];
 
 	/**
 	 * Check whether all tables of the modification exist.
@@ -135,6 +135,22 @@ class ModelModificationGelato extends Model {
 			KEY `option_value_id` (`option_value_id`)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
+		$this->db->query("CREATE TABLE IF NOT EXISTS `" . DB_PREFIX . "gelato_personalisation` (
+			`personalisation_id` int NOT NULL AUTO_INCREMENT,
+			`ref` varchar(8) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL,
+			`design_id` int NOT NULL,
+			`product_id` int NOT NULL,
+			`customer_id` int NOT NULL DEFAULT '0',
+			`status` varchar(8) NOT NULL DEFAULT 'draft',
+			`summary` varchar(255) NOT NULL DEFAULT '',
+			`data` mediumtext NOT NULL,
+			`date_added` datetime NOT NULL,
+			`date_modified` datetime NOT NULL,
+			PRIMARY KEY (`personalisation_id`),
+			UNIQUE KEY `ref` (`ref`),
+			KEY `status_date` (`status`,`date_modified`)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+
 		$this->load->model('setting/setting');
 
 		if (!$this->model_setting_setting->getSetting('gelato')) {
@@ -161,9 +177,93 @@ class ModelModificationGelato extends Model {
 	 * @return void
 	 */
 	public function uninstall(): void {
+		// The photos of customers go with their records
+		require_once DIR_SYSTEM . 'dropship/gelato_render.php';
+
+		foreach (glob(DIR_SYSTEM . GelatoRender::PERSONAL_FOLDER . '*', GLOB_ONLYDIR) ?: [] as $folder) {
+			GelatoRender::deletePersonalFolder(basename($folder));
+		}
+
 		foreach (self::TABLES as $table) {
 			$this->db->query("DROP TABLE IF EXISTS `" . DB_PREFIX . $table . "`");
 		}
+	}
+
+	/**
+	 * Personalisations which were put in a cart, those with an order first.
+	 *
+	 * @param int $start
+	 * @param int $limit
+	 *
+	 * @return array<int, array<string, mixed>>
+	 */
+	public function getPersonalisations(int $start = 0, int $limit = 20): array {
+		$query = $this->db->query($this->personalisationQuery() . " WHERE p.status = 'cart' ORDER BY (`order_id` IS NULL), p.date_added DESC, p.personalisation_id DESC LIMIT " . max(0, $start) . "," . max(1, $limit));
+
+		return $query->rows;
+	}
+
+	/**
+	 * @return int
+	 */
+	public function getTotalPersonalisations(): int {
+		$query = $this->db->query("SELECT COUNT(*) AS total FROM `" . DB_PREFIX . "gelato_personalisation` WHERE `status` = 'cart'");
+
+		return (int)$query->row['total'];
+	}
+
+	/**
+	 * @param int $personalisation_id
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function getPersonalisation(int $personalisation_id): array {
+		$query = $this->db->query($this->personalisationQuery() . " WHERE p.status = 'cart' AND p.personalisation_id = '" . (int)$personalisation_id . "'");
+
+		return $query->num_rows ? $query->row : [];
+	}
+
+	/**
+	 * Delete a personalisation with its photos.
+	 *
+	 * @param int $personalisation_id
+	 *
+	 * @return void
+	 */
+	public function deletePersonalisation(int $personalisation_id): void {
+		$record = $this->getPersonalisation($personalisation_id);
+
+		if (!$record) {
+			return;
+		}
+
+		require_once DIR_SYSTEM . 'dropship/gelato_render.php';
+
+		GelatoRender::deletePersonalFolder((string)$record['ref']);
+
+		$this->db->query("DELETE FROM `" . DB_PREFIX . "gelato_personalisation` WHERE `personalisation_id` = '" . (int)$personalisation_id . "'");
+	}
+
+	/**
+	 * @return array<string, mixed>  Last run of the clean-up script, empty when it never ran
+	 */
+	public function getLastCleanUp(): array {
+		$query = $this->db->query("SELECT * FROM `" . DB_PREFIX . "cron_log` WHERE `task` = 'gelato_cron' ORDER BY `log_id` DESC LIMIT 1");
+
+		return $query->num_rows ? $query->row : [];
+	}
+
+	/**
+	 * Personalisations with the name of their product and the latest confirmed order using them.
+	 */
+	private function personalisationQuery(): string {
+		return "SELECT p.*,
+			(SELECT pd.name FROM `" . DB_PREFIX . "product_description` pd WHERE pd.product_id = p.product_id AND pd.language_id = '" . (int)$this->config->get('config_language_id') . "') AS product_name,
+			(SELECT MAX(oo.order_id) FROM `" . DB_PREFIX . "order_option` oo
+				INNER JOIN `" . DB_PREFIX . "order` o ON (o.order_id = oo.order_id)
+				WHERE oo.type = 'text' AND oo.value LIKE CONCAT('Ref ', p.ref, '%') AND o.order_status_id > '0'
+				AND EXISTS (SELECT 1 FROM `" . DB_PREFIX . "order_history` h WHERE h.order_id = o.order_id)) AS `order_id`
+			FROM `" . DB_PREFIX . "gelato_personalisation` p";
 	}
 
 	/**

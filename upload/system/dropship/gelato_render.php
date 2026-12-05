@@ -24,11 +24,70 @@ class GelatoRender {
 		'greatvibes'  => ['name' => 'Great Vibes', 'file' => 'greatvibes/GreatVibes-Regular.ttf']
 	];
 
+	/** Colours a customer can choose: those of the NivoCart colour list ("Clear" cannot be printed) */
+	public const COLOURS = [
+		'#ffffff' => 'White',
+		'#f2f2f2' => 'Mist',
+		'#f5f0e8' => 'Beige',
+		'#e5e5d0' => 'Ash',
+		'#bdc3c7' => 'Silver',
+		'#6b7280' => 'Grey',
+		'#647687' => 'Steel',
+		'#36454f' => 'Charcoal',
+		'#000000' => 'Black',
+		'#ef4444' => 'Red',
+		'#9f1239' => 'Crimson',
+		'#f97316' => 'Orange',
+		'#b77733' => 'Sienna',
+		'#825a2c' => 'Brown',
+		'#f59e0b' => 'Amber',
+		'#facc15' => 'Citrus',
+		'#eab308' => 'Yellow',
+		'#84cc16' => 'Lime',
+		'#93c572' => 'Pistachio',
+		'#6d8759' => 'Olive',
+		'#16a34a' => 'Green',
+		'#059669' => 'Emerald',
+		'#0d9488' => 'Teal',
+		'#0ea5e9' => 'Cyan',
+		'#0050ef' => 'Cobalt',
+		'#1e3a5f' => 'Navy',
+		'#6366f1' => 'Indigo',
+		'#8b5cf6' => 'Violet',
+		'#76608a' => 'Mauve',
+		'#be185d' => 'Magenta',
+		'#ec4899' => 'Pink'
+	];
+
+	/** Folder of the customer files below the system folder, closed to web visitors */
+	public const PERSONAL_FOLDER = 'upload/gelato/';
+
+	/** Order statuses which count as cancelled until the shop has chosen its own, by name in lower case */
+	private const CANCELLED_NAMES = ['canceled', 'cancelled', 'chargeback', 'denied', 'expired', 'failed', 'refunded', 'reversed', 'voided'];
+
 	/** Characters every one of the fonts can draw */
 	private const ALLOWED_TEXT = '/^[\x20-\x7E\x{A0}-\x{AC}\x{AE}\x{B0}-\x{B4}\x{B6}-\x{FF}\x{131}\x{141}\x{142}\x{152}\x{153}\x{160}\x{161}\x{178}\x{17D}\x{17E}\x{2013}\x{2014}\x{2018}-\x{201A}\x{201C}\x{201D}\x{20AC}]*$/u';
 
 	/** Biggest picture drawn or opened, in pixels */
 	public const MAX_PIXELS = 40000000;
+
+	/**
+	 * Order statuses after which the customer files of an order are no longer needed.
+	 *
+	 * @param object $db     Database of the shop
+	 * @param mixed  $saved  The saved setting gelato_cancel_statuses, null when it was never saved
+	 *
+	 * @return array<int, int>
+	 */
+	public static function cancelledStatuses(object $db, mixed $saved): array {
+		if (is_array($saved)) {
+			return array_values(array_unique(array_filter(array_map('intval', $saved))));
+		}
+
+		$query = $db->query("SELECT DISTINCT `order_status_id` FROM `" . DB_PREFIX . "order_status` WHERE LOWER(TRIM(`name`)) IN ('" . implode("', '", self::CANCELLED_NAMES) . "')");
+
+		return array_map(fn($row) => (int)$row['order_status_id'], $query->rows);
+	}
 
 	/**
 	 * Check that GD can draw TrueType text.
@@ -323,6 +382,87 @@ class GelatoRender {
 		unset($image);
 	}
 
+	/**
+	 * Delete the folder of one personalisation with the customer's photos in it.
+	 *
+	 * @param string $ref
+	 *
+	 * @return void
+	 */
+	public static function deletePersonalFolder(string $ref): void {
+		if (!preg_match('/^[A-Z2-9]{8}$/', $ref)) {
+			return;
+		}
+
+		$folder = DIR_SYSTEM . self::PERSONAL_FOLDER . $ref;
+
+		if (!is_dir($folder)) {
+			return;
+		}
+
+		foreach (glob($folder . '/*') ?: [] as $file) {
+			if (is_file($file)) {
+				unlink($file);
+			}
+		}
+
+		@rmdir($folder);
+	}
+
+	/**
+	 * Print area and elements of a saved personalisation, ready for render().
+	 *
+	 * @param array<string, mixed> $snapshot  Data of the personalisation record
+	 * @param int                  $index     Number of the print area in the record
+	 * @param string               $ref       Reference of the record, its photos are in the folder of that name
+	 *
+	 * @return array<int, array<mixed>>  area, elements
+	 */
+	public static function fromSnapshot(array $snapshot, int $index, string $ref): array {
+		$area = $snapshot['areas'][$index] ?? [];
+		$elements = [];
+
+		foreach ($area['elements'] ?? [] as $element) {
+			if (!empty($element['photo'])) {
+				$element['file'] = DIR_SYSTEM . self::PERSONAL_FOLDER . basename($ref) . '/' . basename((string)$element['photo']);
+			} elseif (!empty($element['image'])) {
+				$element['file'] = DIR_IMAGE . $element['image'];
+			}
+
+			$elements[] = $element;
+		}
+
+		return [$area, $elements];
+	}
+
+	/**
+	 * An uploaded picture, turned upright and no bigger than asked, on white. Saving it again as a new
+	 * picture drops everything else the file carried (camera details, location, hidden content).
+	 *
+	 * @param string $file
+	 * @param int    $longest  Longest side of the result in pixels
+	 *
+	 * @return GdImage
+	 */
+	public function cleanPhoto(string $file, int $longest): GdImage {
+		$image = $this->open($file);
+
+		$width = imagesx($image);
+		$height = imagesy($image);
+
+		$scale = min(1.0, $longest / max($width, $height));
+
+		$new_width = max(1, (int)round($width * $scale));
+		$new_height = max(1, (int)round($height * $scale));
+
+		$canvas = imagecreatetruecolor($new_width, $new_height);
+
+		imagefilledrectangle($canvas, 0, 0, $new_width - 1, $new_height - 1, imagecolorallocate($canvas, 255, 255, 255));
+		imagecopyresampled($canvas, $image, 0, 0, 0, 0, $new_width, $new_height, $width, $height);
+
+		return $canvas;
+	}
+
 	private function open(string $file): GdImage {
 		$info = is_file($file) ? getimagesize($file) : false;
 
@@ -388,7 +528,10 @@ class GelatoRender {
 	 * @return int
 	 */
 	private static function orientation(string $file): int {
-		if (!function_exists('exif_read_data') || !preg_match('/\.jpe?g$/i', $file)) {
+		// The contents decide, an upload has no file name ending
+		$info = function_exists('exif_read_data') ? @getimagesize($file) : false;
+
+		if (!$info || ($info[2] !== IMAGETYPE_JPEG)) {
 			return 1;
 		}
 
