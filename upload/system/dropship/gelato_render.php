@@ -355,7 +355,46 @@ class GelatoRender {
 			imagepalettetotruecolor($image);
 		}
 
+		// Cameras and phones often save a photo sideways and note how to turn it
+		$turn = [3 => 180, 6 => 270, 8 => 90][self::orientation($file)] ?? 0;
+
+		if ($turn) {
+			$turned = imagerotate($image, $turn, 0);
+
+			if ($turned) {
+				$image = $turned;
+			}
+		}
+
 		return $image;
+	}
+
+	/**
+	 * Whether a photo is shown with its width and height swapped.
+	 *
+	 * @param string $file
+	 *
+	 * @return bool
+	 */
+	public static function sideways(string $file): bool {
+		return in_array(self::orientation($file), [6, 8], true);
+	}
+
+	/**
+	 * Orientation noted by the camera in a JPEG, 1 (upright) when there is none.
+	 *
+	 * @param string $file
+	 *
+	 * @return int
+	 */
+	private static function orientation(string $file): int {
+		if (!function_exists('exif_read_data') || !preg_match('/\.jpe?g$/i', $file)) {
+			return 1;
+		}
+
+		$exif = @exif_read_data($file);
+
+		return (int)($exif['Orientation'] ?? 1);
 	}
 
 	/**

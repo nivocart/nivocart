@@ -18,11 +18,13 @@ $element_row = function ($row, array $element, string $error = '') use ($templat
                 <?php if ($error) { ?>
                   <span class="error"><?php echo $error; ?></span>
                 <?php } ?></td>
-                <td class="left" nowrap="nowrap">
-                  X <input type="text" name="<?php echo $name; ?>[x]" value="<?php echo $element['x']; ?>" size="6" />
-                  Y <input type="text" name="<?php echo $name; ?>[y]" value="<?php echo $element['y']; ?>" size="6" /><br />
-                  W <input type="text" name="<?php echo $name; ?>[width]" value="<?php echo $element['width']; ?>" size="6" />
-                  H <input type="text" name="<?php echo $name; ?>[height]" value="<?php echo $element['height']; ?>" size="6" />
+                <td class="left">
+                  <div class="gelato-position">
+                  <?php foreach (['x' => 'X', 'y' => 'Y', 'width' => 'W', 'height' => 'H'] as $key => $letter) { ?>
+                    <label for="<?php echo $id . '-' . $key; ?>"><?php echo $letter; ?></label>
+                    <input type="text" name="<?php echo $name; ?>[<?php echo $key; ?>]" value="<?php echo $element[$key]; ?>" id="<?php echo $id . '-' . $key; ?>" size="6" />
+                  <?php } ?>
+                  </div>
                 </td>
                 <td class="left">
                 <?php if ($type === 'art') { ?>
@@ -31,38 +33,63 @@ $element_row = function ($row, array $element, string $error = '') use ($templat
                     <input type="hidden" name="<?php echo $name; ?>[image]" value="<?php echo $element['image']; ?>" id="<?php echo $id; ?>-image" />
                     <a onclick="image_upload('<?php echo $id; ?>-image', '<?php echo $id; ?>-thumb');" class="button-browse"></a><a onclick="image_clear('<?php echo $id; ?>-image', '<?php echo $id; ?>-thumb');" class="button-recycle"></a>
                   </div>
+                  <span class="help"><?php echo $text_artwork_info; ?></span>
                   <input type="hidden" name="<?php echo $name; ?>[label]" value="<?php echo $element['label']; ?>" />
                 <?php } else { ?>
-                  <?php echo $text_label; ?><br />
-                  <input type="text" name="<?php echo $name; ?>[label]" value="<?php echo $element['label']; ?>" size="30" maxlength="40" />
-                <?php } ?>
-                <?php if ($type === 'text') { ?>
-                  <br />
-                  <?php echo $text_default_text; ?><br />
-                  <input type="text" name="<?php echo $name; ?>[default_text]" value="<?php echo $element['default_text']; ?>" size="30" maxlength="100" /><br />
-                  <?php echo $text_font; ?>
-                  <select name="<?php echo $name; ?>[font]">
-                  <?php foreach ($fonts as $key => $font) { ?>
-                    <option value="<?php echo $key; ?>"<?php if ($key === $element['font']) { ?> selected="selected"<?php } ?>><?php echo $font; ?></option>
+                  <div class="gelato-fields">
+                    <label for="<?php echo $id; ?>-label" class="gelato-wide"><?php echo $text_label; ?></label>
+                    <input type="text" name="<?php echo $name; ?>[label]" value="<?php echo $element['label']; ?>" id="<?php echo $id; ?>-label" class="gelato-wide" maxlength="40" />
+                  <?php if ($type === 'photo') { ?>
+                    <span class="gelato-top"><?php echo $text_main_image; ?></span>
+                    <div>
+                      <div class="image">
+                        <img src="<?php echo $element['thumb']; ?>" alt="" id="<?php echo $id; ?>-thumb" /><br />
+                        <input type="hidden" name="<?php echo $name; ?>[image]" value="<?php echo $element['image']; ?>" id="<?php echo $id; ?>-image" class="gelato-main-image" />
+                        <a onclick="image_upload('<?php echo $id; ?>-image', '<?php echo $id; ?>-thumb');" class="button-browse"></a><a onclick="image_clear('<?php echo $id; ?>-image', '<?php echo $id; ?>-thumb');" class="button-recycle"></a>
+                      </div>
+                      <span class="help"><?php echo $text_main_image_info; ?></span>
+                    </div>
+                  <?php } else { ?>
+                    <label for="<?php echo $id; ?>-default"><?php echo $text_default_text; ?></label>
+                    <input type="text" name="<?php echo $name; ?>[default_text]" value="<?php echo $element['default_text']; ?>" id="<?php echo $id; ?>-default" maxlength="100" />
+                    <label for="<?php echo $id; ?>-fontname"><?php echo $text_font; ?></label>
+                    <div>
+                      <select name="<?php echo $name; ?>[font]" id="<?php echo $id; ?>-fontname">
+                      <?php foreach ($fonts as $key => $font) { ?>
+                        <option value="<?php echo $key; ?>"<?php if ($key === $element['font']) { ?> selected="selected"<?php } ?>><?php echo $font; ?></option>
+                      <?php } ?>
+                      </select>
+                    </div>
+                    <span><?php echo $text_colour; ?></span>
+                    <div class="gelato-colour">
+                      <select name="<?php echo $name; ?>[colour]" class="gelato-colour-select">
+                      <?php if (!isset($colours[strtolower($element['colour'])]) && preg_match('/^#[0-9a-fA-F]{6}$/', $element['colour'])) { ?>
+                        <option value="<?php echo $element['colour']; ?>" selected="selected"><?php echo $text_colour_custom . ' ' . $element['colour']; ?></option>
+                      <?php } ?>
+                      <?php foreach ($colours as $value => $title) { ?>
+                        <option value="<?php echo $value; ?>"<?php if ($value === strtolower($element['colour'])) { ?> selected="selected"<?php } ?>><?php echo $title; ?></option>
+                      <?php } ?>
+                      </select>
+                      <span class="gelato-swatch gelato-preview"></span>
+                    </div>
+                    <label for="<?php echo $id; ?>-align"><?php echo $text_align; ?></label>
+                    <div>
+                      <select name="<?php echo $name; ?>[align]" id="<?php echo $id; ?>-align">
+                      <?php foreach (['left' => $text_left, 'center' => $text_center, 'right' => $text_right] as $key => $title) { ?>
+                        <option value="<?php echo $key; ?>"<?php if ($key === $element['align']) { ?> selected="selected"<?php } ?>><?php echo $title; ?></option>
+                      <?php } ?>
+                      </select>
+                    </div>
                   <?php } ?>
-                  </select><br />
-                  <?php echo $text_colour; ?>
-                  <input type="color" name="<?php echo $name; ?>[colour]" value="<?php echo $element['colour']; ?>" />
-                  &nbsp; <?php echo $text_align; ?>
-                  <select name="<?php echo $name; ?>[align]">
-                  <?php foreach (['left' => $text_left, 'center' => $text_center, 'right' => $text_right] as $key => $title) { ?>
-                    <option value="<?php echo $key; ?>"<?php if ($key === $element['align']) { ?> selected="selected"<?php } ?>><?php echo $title; ?></option>
-                  <?php } ?>
-                  </select>
+                  </div>
                 <?php } ?>
                 </td>
                 <td class="left">
-                <?php if ($type === 'text') { ?>
-                  <input type="checkbox" name="<?php echo $name; ?>[customer_text]" value="1" id="<?php echo $id; ?>-text" class="checkbox"<?php if (!empty($element['customer_text'])) { ?> checked<?php } ?> />
-                  <label for="<?php echo $id; ?>-text"><span></span> <?php echo $text_customer_text; ?></label><br />
-                <?php } ?>
                 <?php if ($type !== 'art') { ?>
-                  <input type="checkbox" name="<?php echo $name; ?>[required]" value="1" id="<?php echo $id; ?>-required" class="checkbox"<?php if (!empty($element['required'])) { ?> checked<?php } ?> />
+                  <?php $no_image_yet = ($type === 'photo') && ($element['image'] === ''); ?>
+                  <input type="checkbox" name="<?php echo $name; ?>[customer_text]" value="1" id="<?php echo $id; ?>-text" class="checkbox<?php if ($type === 'photo') { ?> gelato-customer-photo<?php } ?>"<?php if (!empty($element['customer_text'])) { ?> checked<?php } ?><?php if ($no_image_yet) { ?> disabled<?php } ?> />
+                  <label for="<?php echo $id; ?>-text"><span></span> <?php echo ($type === 'photo') ? $text_customer_photo : $text_customer_text; ?></label><br />
+                  <input type="checkbox" name="<?php echo $name; ?>[required]" value="1" id="<?php echo $id; ?>-required" class="checkbox<?php if ($type === 'photo') { ?> gelato-required-photo<?php } ?>"<?php if (!empty($element['required'])) { ?> checked<?php } ?><?php if ($type === 'photo' && empty($element['customer_text'])) { ?> disabled<?php } ?> />
                   <label for="<?php echo $id; ?>-required"><span></span> <?php echo $text_required; ?></label><br />
                 <?php } ?>
                 <?php if ($type === 'text') { ?>
@@ -211,7 +238,7 @@ $element_row = function ($row, array $element, string $error = '') use ($templat
 <?php $element_row('__row__', [
   'element_id' => 0, 'area_id' => '__area__', 'type' => $type, 'sort_order' => '__layer__',
   'x' => '__x__', 'y' => '__y__', 'width' => '__width__', 'height' => '__height__',
-  'label' => '', 'image' => '', 'thumb' => $no_image, 'default_text' => '', 'font' => 'poppins', 'colour' => '#1e1e1e',
+  'label' => '', 'image' => '', 'thumb' => $no_image, 'default_text' => '', 'font' => 'poppins', 'colour' => '#000000',
   'align' => 'center', 'max_length' => 20, 'customer_text' => 1, 'customer_font' => 0, 'customer_colour' => 0,
   'required' => ($type === 'photo') ? 1 : 0
 ]); ?>
@@ -278,6 +305,10 @@ function proofNow() {
         $('#gelato-proof-result').append($('<div class="warning"></div>').text(message));
       });
 
+      $.each(json['warnings'] || [], function(index, message) {
+        $('#gelato-proof-result').append($('<div class="attention"></div>').text(message));
+      });
+
       $.each(json['areas'] || {}, function(area, source) {
         $('#gelato-proof-' + area).empty().append($('<img alt="" />').attr('src', source));
       });
@@ -289,6 +320,65 @@ function proofNow() {
     }
   });
 }
+
+// NivoCart colour list with a swatch beside each name, eight rows high with a scrollbar
+$.widget('custom.gelatoColour', $.ui.selectmenu, {
+  _renderItem: function(ul, item) {
+    var row = $('<div></div>');
+
+    row.append($('<span class="gelato-swatch"></span>').css('background-color', item.value));
+    row.append(document.createTextNode(item.label));
+
+    return $('<li></li>').append(row).appendTo(ul);
+  }
+});
+
+function colourPreview(select) {
+  $(select).closest('.gelato-colour').find('.gelato-preview').css('background-color', $(select).val());
+}
+
+function colourLists(container) {
+  container.find('.gelato-colour-select').each(function() {
+    colourPreview(this);
+
+    $(this).gelatoColour({
+      width: false,
+      classes: {'ui-selectmenu-button': 'gelato-colour-button', 'ui-selectmenu-menu': 'gelato-colour-menu'},
+      change: function() {
+        colourPreview(this);
+        proofSoon();
+      }
+    });
+  });
+}
+
+// "May change the photo" only matters once there is a main image
+function photoChoices(field, chosen) {
+  var row = $(field).closest('.gelato-element');
+  var change = row.find('.gelato-customer-photo');
+  var required = row.find('.gelato-required-photo');
+  var empty = !$(field).val();
+
+  if (empty) {
+    change.prop('checked', true);
+  } else if (chosen && change.prop('disabled')) {
+    change.prop('checked', false);
+  }
+
+  change.prop('disabled', empty);
+
+  if (!change.prop('checked')) {
+    required.prop('checked', false);
+  }
+
+  required.prop('disabled', !change.prop('checked'));
+}
+
+$('.gelato-elements').on('change', '.gelato-customer-photo', function() {
+  var required = $(this).closest('.gelato-element').find('.gelato-required-photo');
+
+  required.prop('disabled', !this.checked).prop('checked', this.checked);
+});
 
 $('.gelato-add').on('click', function() {
   var type = $(this).data('type');
@@ -319,7 +409,11 @@ $('.gelato-add').on('click', function() {
     .replace(/__width__/g, box.width)
     .replace(/__height__/g, box.height);
 
-  list.find('.gelato-no-elements').before(html);
+  var row = $(html);
+
+  list.find('.gelato-no-elements').before(row);
+
+  colourLists(row);
 
   elementEmpty();
   proofSoon();
@@ -336,6 +430,7 @@ $('.gelato-elements').on('input change', ':input', proofSoon);
 
 $('.gelato-proof-button').on('click', proofNow);
 
+colourLists($('.gelato-elements'));
 elementEmpty();
 proofNow();
 //--></script>
@@ -344,6 +439,10 @@ proofNow();
 function image_clear(field, thumb) {
   $('#' + thumb).attr('src', '<?php echo $no_image; ?>');
   $('#' + field).attr('value', '');
+
+  if ($('#' + field).hasClass('gelato-main-image')) {
+    photoChoices('#' + field, false);
+  }
 
   proofSoon();
 }
@@ -366,6 +465,10 @@ function image_upload(field, thumb) {
         });
       } else {
         $('#' + thumb).attr('src', '<?php echo $no_image; ?>');
+      }
+
+      if ($('#' + field).hasClass('gelato-main-image')) {
+        photoChoices('#' + field, true);
       }
 
       proofSoon();

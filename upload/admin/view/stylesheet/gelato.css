@@ -1,0 +1,110 @@
+/** -----------------------------
+ * GELATO Design form
+ * Colours come from the variables of the active Admin stylesheet
+ * ----------------------------*/
+.gelato-position {
+  display: grid;
+  grid-template-columns: 14px 70px 14px 70px;
+  gap: 6px 5px;
+  align-items: center;
+}
+.gelato-position input[type='text'] {
+  width: 100%;
+  box-sizing: border-box;
+}
+.gelato-fields {
+  display: grid;
+  grid-template-columns: 90px 220px;
+  gap: 7px 8px;
+  align-items: center;
+}
+.gelato-fields .gelato-wide {
+  grid-column: 1 / -1;
+}
+.gelato-fields input[type='text'] {
+  width: 100%;
+  box-sizing: border-box;
+}
+.gelato-fields .gelato-top {
+  align-self: start;
+  padding-top: 10px;
+}
+.gelato-fields .image img {
+  max-width: 100px;
+  height: auto;
+}
+.gelato-colour {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gelato-swatch {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--clr-input-border);
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.5);
+  vertical-align: middle;
+}
+.gelato-preview {
+  width: 28px;
+  height: 28px;
+}
+.gelato-colour-button.ui-selectmenu-button.ui-button {
+  width: 150px;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 1px solid var(--clr-input-border);
+  border-radius: var(--radius-sm);
+  background: var(--clr-input-bg);
+  color: var(--clr-input-text);
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: normal;
+}
+.gelato-colour-button.ui-button:focus {
+  border-color: var(--clr-primary);
+  box-shadow: 0 0 0 3px var(--clr-input-focus-ring);
+}
+.gelato-colour-button .ui-selectmenu-icon.ui-icon {
+  width: 10px;
+  height: 6px;
+  margin-top: 6px;
+  background: none;
+  border-top: 6px solid currentColor;
+  border-right: 5px solid transparent;
+  border-left: 5px solid transparent;
+  border-top-color: #777;
+  box-sizing: border-box;
+}
+/* Eight colours are shown, the rest scroll */
+.gelato-colour-menu .ui-menu.ui-widget-content {
+  max-height: 240px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border: 1px solid var(--clr-input-border);
+  background: var(--clr-input-bg);
+  color: var(--clr-input-text);
+  font-family: inherit;
+  font-size: 13px;
+}
+.gelato-colour-menu .ui-menu .ui-menu-item .ui-menu-item-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  color: var(--clr-input-text);
+}
+.gelato-colour-menu .ui-menu .ui-menu-item .ui-menu-item-wrapper.ui-state-active {
+  margin: 0;
+  border: 0;
+  background: var(--clr-primary);
+  color: #FFF;
+}
+.gelato-element input.checkbox:disabled + label {
+  opacity: 0.55;
+  cursor: default;
+}

@@ -578,9 +578,9 @@ class ControllerModificationGelato extends Controller {
 
 		$examples = [
 			['type' => 'art', 'box' => [92, 5, 98, 16], 'label' => $this->language->get('text_example_art'), 'image' => $image],
-			['type' => 'photo', 'box' => [10, 8, 70, 80], 'label' => $this->language->get('text_example_photo'), 'required' => 1],
-			['type' => 'text', 'box' => [92, 26, 98, 28], 'label' => $this->language->get('text_example_name'), 'default_text' => 'Buddy', 'font' => 'lilitaone', 'colour' => '#1f2f6b', 'max_length' => 14, 'customer_text' => 1, 'customer_font' => 1, 'customer_colour' => 1, 'required' => 1],
-			['type' => 'text', 'box' => [92, 62, 98, 11], 'label' => $this->language->get('text_example_line'), 'default_text' => 'My best friend', 'font' => 'patrickhand', 'colour' => '#b3202a', 'max_length' => 30, 'customer_text' => 1]
+			['type' => 'photo', 'box' => [10, 8, 70, 80], 'label' => $this->language->get('text_example_photo'), 'customer_text' => 1, 'required' => 1],
+			['type' => 'text', 'box' => [92, 26, 98, 28], 'label' => $this->language->get('text_example_name'), 'default_text' => 'Buddy', 'font' => 'lilitaone', 'colour' => '#1e3a5f', 'max_length' => 14, 'customer_text' => 1, 'customer_font' => 1, 'customer_colour' => 1, 'required' => 1],
+			['type' => 'text', 'box' => [92, 62, 98, 11], 'label' => $this->language->get('text_example_line'), 'default_text' => 'My best friend', 'font' => 'patrickhand', 'colour' => '#9f1239', 'max_length' => 30, 'customer_text' => 1]
 		];
 
 		$elements = [];
@@ -634,7 +634,7 @@ class ControllerModificationGelato extends Controller {
 
 		$elements = $this->postedElements();
 
-		$json = ['areas' => [], 'errors' => []];
+		$json = ['areas' => [], 'errors' => [], 'warnings' => []];
 
 		foreach ($areas as $area_id => $area) {
 			$drawn = [];
@@ -650,6 +650,12 @@ class ControllerModificationGelato extends Controller {
 					$json['errors'][] = sprintf($this->language->get('error_element_row'), $this->decode($area['name']), $this->language->get('text_type_' . $element['type']), $message);
 				} else {
 					$drawn[] = $element;
+
+					$dpi = $this->printResolution($element);
+
+					if ($dpi && ($dpi < 150)) {
+						$json['warnings'][] = sprintf($this->language->get('error_element_row'), $this->decode($area['name']), $this->language->get('text_type_' . $element['type']), sprintf($this->language->get('text_low_resolution'), $dpi));
+					}
 				}
 			}
 
@@ -672,7 +678,7 @@ class ControllerModificationGelato extends Controller {
 	}
 
 	/**
-	 * Download the print file of one print area of a saved design. Photo places stay empty.
+	 * Download the print file of one print area of a saved design. Photo places without a main image stay empty.
 	 *
 	 * @return void
 	 */
@@ -742,7 +748,8 @@ class ControllerModificationGelato extends Controller {
 
 		$base = $this->model_modification_gelato->getBase((int)$design['base_id']);
 		$areas = $this->generalAreas((int)$design['base_id']);
-		$elements = $this->model_modification_gelato_design->getElements($design_id);
+		// Artwork left empty is not part of the product
+		$elements = array_values(array_filter($this->model_modification_gelato_design->getElements($design_id), fn($element) => ($element['type'] !== 'art') || ((string)$element['image'] !== '')));
 
 		if (!$base || !$areas || !$elements) {
 			$this->session->data['error'] = $this->language->get('error_product_empty');
@@ -772,7 +779,7 @@ class ControllerModificationGelato extends Controller {
 			try {
 				$product_id = $this->createProduct($design, $areas, $elements, $variants, $option_id);
 
-				$this->session->data['success'] = $this->language->get('text_success_product');
+				$this->session->data['success'] = $this->language->get($this->isPersonal($elements) ? 'text_success_product' : 'text_success_product_complete');
 
 				$this->redirect($this->link('catalog/product/update', '&product_id=' . $product_id));
 			} catch (\RuntimeException $e) {
@@ -790,6 +797,10 @@ class ControllerModificationGelato extends Controller {
 		]);
 
 		$this->flash();
+
+		if (!$this->isPersonal($elements)) {
+			$this->data['text_product_info'] = $this->language->get('text_product_info_complete');
+		}
 
 		foreach (['product_name', 'model', 'option_name', 'variants'] as $key) {
 			$this->data['error_' . $key] = $this->error[$key] ?? '';
@@ -938,6 +949,7 @@ class ControllerModificationGelato extends Controller {
 			'text_proof_info', 'text_type_art', 'text_type_text', 'text_type_photo', 'text_label', 'text_default_text',
 			'text_font', 'text_colour', 'text_align', 'text_left', 'text_center', 'text_right', 'text_max_length',
 			'text_customer_text', 'text_required', 'text_customer_font', 'text_customer_colour', 'text_image_manager',
+			'text_artwork_info', 'text_main_image', 'text_main_image_info', 'text_customer_photo', 'text_colour_custom',
 			'column_layer', 'column_type', 'column_position', 'column_content', 'column_customer', 'column_action',
 			'entry_name', 'entry_blank', 'entry_status', 'help_design_name', 'help_blank', 'help_design_status',
 			'button_add_art', 'button_add_text', 'button_add_photo', 'button_proof', 'button_print_file',
@@ -983,7 +995,9 @@ class ControllerModificationGelato extends Controller {
 		foreach ($elements as $row => $element) {
 			$thumb = $no_image;
 
-			if ($element['type'] === 'art' && $this->imageFile((string)$element['image'])) {
+			$element = $this->photoDefaults($element);
+
+			if (($element['type'] !== 'text') && $this->imageFile((string)$element['image'])) {
 				$thumb = $this->model_tool_image->resize($this->decode((string)$element['image']), 100, 100) ?: $no_image;
 			}
 
@@ -1019,6 +1033,19 @@ class ControllerModificationGelato extends Controller {
 		foreach (GelatoRender::FONTS as $key => $font) {
 			$this->data['fonts'][$key] = $font['name'];
 		}
+
+		// The colours of the NivoCart colour list, "Clear" cannot be printed
+		$this->load->model('setting/setting');
+
+		$this->data['colours'] = [];
+
+		foreach ($this->model_setting_setting->getColors() as $colour) {
+			if (preg_match('/^#[0-9a-fA-F]{6}$/', $colour['color'])) {
+				$this->data['colours'][strtolower($colour['color'])] = $colour['title'];
+			}
+		}
+
+		$this->document->addStyle('view/stylesheet/gelato.css?v=' . (int)@filemtime(DIR_APPLICATION . 'view/stylesheet/gelato.css'));
 
 		$this->data['product_url'] = '';
 		$this->data['create_url'] = '';
@@ -1125,12 +1152,85 @@ class ControllerModificationGelato extends Controller {
 				$data[$key] = empty($element[$key]) ? 0 : 1;
 			}
 
-			$elements[(int)$row] = $data;
+			$elements[(int)$row] = $this->photoDefaults($data);
 		}
 
 		uasort($elements, fn($a, $b) => $a['sort_order'] <=> $b['sort_order']);
 
 		return $elements;
+	}
+
+	/**
+	 * A photo place without a main image is always filled in by the customer. A fixed photo cannot be "required".
+	 *
+	 * @param array<string, mixed> $element
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function photoDefaults(array $element): array {
+		if ($element['type'] === 'photo') {
+			if ((string)$element['image'] === '') {
+				$element['customer_text'] = 1;
+			}
+
+			if (empty($element['customer_text'])) {
+				$element['required'] = 0;
+			}
+		}
+
+		return $element;
+	}
+
+	/**
+	 * Whether the customer has anything to fill in or change.
+	 *
+	 * @param array<int, array<string, mixed>> $elements
+	 *
+	 * @return bool
+	 */
+	private function isPersonal(array $elements): bool {
+		foreach ($elements as $element) {
+			$element = $this->photoDefaults($element);
+
+			if (($element['type'] !== 'art') && (!empty($element['customer_text']) || !empty($element['customer_font']) || !empty($element['customer_colour']))) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Resolution an artwork or main image will print at, in dots per inch. 0 when there is no picture.
+	 *
+	 * @param array<string, mixed> $element
+	 *
+	 * @return int
+	 */
+	private function printResolution(array $element): int {
+		if ($element['type'] === 'text') {
+			return 0;
+		}
+
+		$file = $this->imageFile((string)$element['image']);
+
+		$size = $file ? getimagesize($file) : false;
+
+		if (!$size) {
+			return 0;
+		}
+
+		require_once DIR_SYSTEM . 'dropship/gelato_render.php';
+
+		if (GelatoRender::sideways($file)) {
+			$size = [$size[1], $size[0]];
+		}
+
+		$across = $size[0] / ((float)$element['width'] / 25.4);
+		$down = $size[1] / ((float)$element['height'] / 25.4);
+
+		// A photo is cropped to fill its box, artwork is shown whole
+		return (int)round(($element['type'] === 'photo') ? min($across, $down) : max($across, $down));
 	}
 
 	/**
@@ -1149,7 +1249,7 @@ class ControllerModificationGelato extends Controller {
 			return $this->language->get('error_position');
 		}
 
-		$customer = ($element['type'] === 'photo') || (($element['type'] === 'text') && $element['customer_text']);
+		$customer = ($element['type'] !== 'art') && $element['customer_text'];
 
 		if ($saving) {
 			$label = $this->decode($element['label']);
@@ -1159,10 +1259,13 @@ class ControllerModificationGelato extends Controller {
 			}
 		}
 
-		if ($element['type'] === 'art') {
-			if (($saving || ($element['image'] !== '')) && !$this->imageFile($element['image'])) {
-				return $this->language->get('error_artwork');
-			}
+		// Artwork is optional, but a chosen image has to be usable
+		if (($element['type'] === 'art') && ($element['image'] !== '') && !$this->imageFile($element['image'])) {
+			return $this->language->get('error_artwork');
+		}
+
+		if (($element['type'] === 'photo') && ($element['image'] !== '') && !$this->imageFile($element['image'])) {
+			return $this->language->get('error_main_image');
 		}
 
 		if ($element['type'] === 'text') {
@@ -1279,7 +1382,7 @@ class ControllerModificationGelato extends Controller {
 				'height' => (float)$element['height']
 			];
 
-			if ($element['type'] === 'art') {
+			if (($element['type'] === 'art') || ($element['type'] === 'photo')) {
 				$item['file'] = $this->imageFile((string)$element['image']);
 			}
 
@@ -1303,7 +1406,7 @@ class ControllerModificationGelato extends Controller {
 	}
 
 	/**
-	 * A print file or product image must not silently lose artwork which has been moved or deleted.
+	 * A print file or product image must not silently lose a picture which has been moved or deleted.
 	 *
 	 * @param array<int, array<string, mixed>> $elements
 	 *
@@ -1311,7 +1414,7 @@ class ControllerModificationGelato extends Controller {
 	 */
 	private function checkArtwork(array $elements): void {
 		foreach ($elements as $element) {
-			if (($element['type'] === 'art') && !$this->imageFile((string)$element['image'])) {
+			if (($element['type'] !== 'text') && ((string)$element['image'] !== '') && !$this->imageFile((string)$element['image'])) {
 				throw new \RuntimeException(sprintf($this->language->get('error_artwork_missing'), htmlspecialchars($this->decode((string)$element['image']), ENT_QUOTES, 'UTF-8')));
 			}
 		}
