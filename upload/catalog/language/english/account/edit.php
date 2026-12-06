@@ -81,6 +81,10 @@ $_['entry_cookie_consent']   = 'Analytics Cookies:';
 $_['help_cookie_consent']    = 'Analytics cookies help us understand how visitors use our website. You can change your preference at any time.';
 $_['text_cookie_yes']        = 'Yes, I accept analytics cookies';
 $_['text_cookie_no']         = 'No, I decline analytics cookies';
+$_['entry_reviews_consent']  = 'Review Invitations:';
+$_['help_reviews_consent']   = 'After an order we may invite you to share your experience through Google Customer Reviews. You can change your preference at any time.';
+$_['text_reviews_yes']       = 'Yes, I would like to be invited to review my order';
+$_['text_reviews_no']        = 'No, I do not want to be invited to review my order';
 
 // Error
 $_['error_exists']           = 'Warning: Email address is already registered!';

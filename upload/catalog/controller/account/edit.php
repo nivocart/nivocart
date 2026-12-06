@@ -218,14 +218,21 @@ class ControllerAccountEdit extends Controller {
 		$matomo_raw = trim($this->config->get('config_matomo_analytics') ?? '');
 
 		$analytics_configured = ($ga_raw !== '' || $matomo_raw !== '');
+		$reviews_configured = (trim($this->config->get('config_google_reviews') ?? '') !== '');
 
-		$this->data['show_cookie_consent'] = $analytics_configured;
+		$this->data['show_analytics_consent'] = $analytics_configured;
+		$this->data['show_reviews_consent'] = $reviews_configured;
+		$this->data['show_cookie_consent'] = ($analytics_configured || $reviews_configured);
 
 		$this->data['heading_cookie_consent'] = $this->language->get('heading_cookie_consent');
 		$this->data['entry_cookie_consent'] = $this->language->get('entry_cookie_consent');
 		$this->data['help_cookie_consent'] = $this->language->get('help_cookie_consent');
 		$this->data['text_cookie_yes'] = $this->language->get('text_cookie_yes');
 		$this->data['text_cookie_no'] = $this->language->get('text_cookie_no');
+		$this->data['entry_reviews_consent'] = $this->language->get('entry_reviews_consent');
+		$this->data['help_reviews_consent'] = $this->language->get('help_reviews_consent');
+		$this->data['text_reviews_yes'] = $this->language->get('text_reviews_yes');
+		$this->data['text_reviews_no'] = $this->language->get('text_reviews_no');
 
 		if (isset($this->request->post['cookie_analytics_consent'])) {
 			$this->data['cookie_analytics_consent'] = $this->request->post['cookie_analytics_consent'] !== '' ? (int)$this->request->post['cookie_analytics_consent'] : null;
@@ -234,6 +241,15 @@ class ControllerAccountEdit extends Controller {
 			$this->data['cookie_analytics_consent'] = ($val !== null && $val !== '') ? (int)$val : null;
 		} else {
 			$this->data['cookie_analytics_consent'] = null;
+		}
+
+		// Review invitations: not set means the customer is invited (opt-in by default)
+		if (isset($this->request->post['cookie_reviews_consent'])) {
+			$this->data['cookie_reviews_consent'] = $this->request->post['cookie_reviews_consent'] !== '' ? (int)$this->request->post['cookie_reviews_consent'] : null;
+		} elseif (isset($customer_info['cookie_reviews_consent'])) {
+			$this->data['cookie_reviews_consent'] = (int)$customer_info['cookie_reviews_consent'];
+		} else {
+			$this->data['cookie_reviews_consent'] = null;
 		}
 
 		$this->data['back'] = $this->url->link('account/account', '', 'SSL');
@@ -267,8 +283,9 @@ class ControllerAccountEdit extends Controller {
 	protected function syncCookieConsent(): void {
 		$ga_raw = trim($this->config->get('config_google_analytics') ?? '');
 		$matomo_raw = trim($this->config->get('config_matomo_analytics') ?? '');
+		$reviews_raw = trim($this->config->get('config_google_reviews') ?? '');
 
-		if (($ga_raw === '' && $matomo_raw === '') || !array_key_exists('cookie_analytics_consent', $this->request->post)) {
+		if (($ga_raw === '' && $matomo_raw === '' && $reviews_raw === '') || !array_key_exists('cookie_analytics_consent', $this->request->post)) {
 			return;
 		}
 

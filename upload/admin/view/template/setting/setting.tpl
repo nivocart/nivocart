@@ -2190,6 +2190,21 @@
             </td>
           </tr>
         </table>
+        <h2><?php echo $text_reviews; ?></h2>
+        <table class="form">
+          <tr>
+            <td><?php echo $entry_google_reviews; ?><span class="help"><?php echo $help_google_reviews; ?></span></td>
+            <td>
+              <!-- Hidden input carries the Base64-encoded value on POST so the WAF never sees <script> tags. -->
+              <input type="hidden" name="config_google_reviews" id="config_google_reviews_b64" />
+              <textarea id="config_google_reviews_display" cols="50" rows="10"><?php echo htmlspecialchars($config_google_reviews ?? '', ENT_QUOTES, 'UTF-8'); ?></textarea>
+            </td>
+          </tr>
+          <tr>
+            <td><?php echo $entry_google_reviews_days; ?><span class="help"><?php echo $help_google_reviews_days; ?></span></td>
+            <td><input type="text" name="config_google_reviews_days" value="<?php echo $config_google_reviews_days; ?>" size="3" /></td>
+          </tr>
+        </table>
         <h2><?php echo $text_analytic; ?></h2>
         <table class="form">
           <tr>
@@ -2586,6 +2601,7 @@ $('#tabs a').tabs();
         { display: '#config_meta_yandex_display', hidden: '#config_meta_yandex_b64' },
         { display: '#config_meta_baidu_display', hidden: '#config_meta_baidu_b64' },
         { display: '#config_meta_pinterest_display', hidden: '#config_meta_pinterest_b64' },
+        { display: '#config_google_reviews_display', hidden: '#config_google_reviews_b64' },
         { display: '#config_google_analytics_display', hidden: '#config_google_analytics_b64' },
         { display: '#config_matomo_analytics_display', hidden: '#config_matomo_analytics_b64' },
         { display: '#config_map_code_display', hidden: '#config_map_code_b64' }

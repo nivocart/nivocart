@@ -9,6 +9,7 @@ NivoCart v2.X.X
 Release: TBA
 
 - Add optional Gelato Modification to connect to the Gelato API.
+- Add Google Merchant Reviews Opt-in script functionality in Settings.
 - Fix Cache error triggered when the same cache file is being deleted twice.
 
 

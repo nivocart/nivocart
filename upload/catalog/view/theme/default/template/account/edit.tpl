@@ -73,6 +73,7 @@
   <?php if ($show_cookie_consent) { ?>
   <h2><?php echo $heading_cookie_consent; ?></h2>
   <div class="content">
+    <?php if ($show_analytics_consent) { ?>
     <p><?php echo $help_cookie_consent; ?></p>
     <table class="form">
       <tr>
@@ -84,6 +85,20 @@
         </td>
       </tr>
     </table>
+    <?php } ?>
+    <?php if ($show_reviews_consent) { ?>
+    <p><?php echo $help_reviews_consent; ?></p>
+    <table class="form">
+      <tr>
+        <td><?php echo $entry_reviews_consent; ?></td>
+        <td>
+          <label><input type="radio" name="cookie_reviews_consent" value="1" <?php echo ($cookie_reviews_consent !== 0) ? 'checked="checked"' : ''; ?> /> <?php echo $text_reviews_yes; ?></label>
+          &nbsp;
+          <label><input type="radio" name="cookie_reviews_consent" value="0" <?php echo ($cookie_reviews_consent === 0) ? 'checked="checked"' : ''; ?> /> <?php echo $text_reviews_no; ?></label>
+        </td>
+      </tr>
+    </table>
+    <?php } ?>
   </div>
   <?php } ?>
   <div class="buttons">

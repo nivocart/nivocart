@@ -137,9 +137,10 @@ class ControllerCommonFooter extends Controller {
 
 		$ga_raw = trim($this->config->get('config_google_analytics') ?? '');
 		$matomo_raw = trim($this->config->get('config_matomo_analytics') ?? '');
+		$reviews_raw = trim($this->config->get('config_google_reviews') ?? '');
 
 		// Banner only appears when at least one analytics tool is configured
-		$analytics_configured = ($ga_raw !== '' || $matomo_raw !== '');
+		$analytics_configured = ($ga_raw !== '' || $matomo_raw !== '' || $reviews_raw !== '');
 
 		// Determine consent state (DB for logged-in customers; browser cookie for guests)
 		$consented = false;
