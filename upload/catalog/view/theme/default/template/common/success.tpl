@@ -21,5 +21,5 @@
   <?php echo $content_low; ?>
 </div>
 <?php echo $content_lower; ?>
-<?php echo $google_reviews; ?>
+<?php echo $google_reviews ?? ''; ?>
 <?php echo $footer; ?>
