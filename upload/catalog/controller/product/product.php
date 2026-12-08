@@ -828,6 +828,7 @@ class ControllerProductProduct extends Controller {
 			$this->data['rating'] = (int)$product_info['rating'];
 			$this->data['review_total'] = (int)$product_info['reviews'];
 			$description = html_entity_decode($product_info['description'], ENT_QUOTES, 'UTF-8');
+			$description = $this->cleanDescription($description);
 			$description = preg_replace('/<img(?![^>]*\bloading\b)/i', '<img loading="lazy"', $description);
 
 			// Images pasted into the description (supplier imports) often have no alt attribute: use the product name
@@ -1213,6 +1214,32 @@ class ControllerProductProduct extends Controller {
 	}
 
 	/**
+	 * Removes HTML comments and Microsoft Word (mso) markup pasted into a description.
+	 * Supplier imports often hold a truncated "<!--[if gte mso 9]>" comment with no closing "-->",
+	 * which makes the browser treat the rest of the page (reviews, tags, footer) as a comment.
+	 *
+	 * @param string $html Decoded HTML description
+	 *
+	 * @return string
+	 */
+	protected function cleanDescription(string $html): string {
+		// Complete comments, including conditional ones
+		$html = (string)preg_replace('/<!--.*?-->/s', '', $html);
+
+		// An unterminated comment hides everything after it: drop it to the end of the description
+		$html = (string)preg_replace('/<!--.*$/s', '', $html);
+
+		// Stray conditional markers left behind by Word ("<![if ...]>", "<![endif]>")
+		$html = (string)preg_replace('/<!\[(?:if[^\]]*|endif)\]>/i', '', $html);
+
+		// Word XML blocks and namespaced tags (<xml>, <w:...>, <o:p>, <v:...>)
+		$html = (string)preg_replace('#<xml\b.*?</xml>#is', '', $html);
+		$html = (string)preg_replace('#</?(?:w|o|v|m|st1):[^>]*>#i', '', $html);
+
+		return $html;
+	}
+
+	/**
 	 * Plain text version of an HTML description (tags, scripts and extra white space removed).
 	 *
 	 * @param string $html
@@ -1220,7 +1247,7 @@ class ControllerProductProduct extends Controller {
 	 * @return string
 	 */
 	protected function getPlainText(string $html): string {
-		$text = html_entity_decode($html, ENT_QUOTES, 'UTF-8');
+		$text = $this->cleanDescription(html_entity_decode($html, ENT_QUOTES, 'UTF-8'));
 		$text = (string)preg_replace('#<(script|style)\b.*?</\1>#is', ' ', $text);
 		$text = (string)preg_replace('#<(br|/p|/div|/li|/h[1-6]|/tr)\b[^>]*>#i', ' ', $text);
 		$text = html_entity_decode(strip_tags($text), ENT_QUOTES, 'UTF-8');
