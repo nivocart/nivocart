@@ -4,7 +4,7 @@
  *
  * Handles the communication with the Gelato API (print on demand):
  *   - Catalogue list (also used to test the API key)
- *   - Product details
+ *   - Product details and product templates
  *   - Order quotes (product price and delivery methods)
  *   - Orders: create (draft or real), read, search, submit a draft and cancel
  *
@@ -22,6 +22,7 @@
 class Gelato {
 	private const PRODUCT_URL = 'https://product.gelatoapis.com/v3';
 	private const ORDER_URL = 'https://order.gelatoapis.com/v4';
+	private const TEMPLATE_URL = 'https://ecommerce.gelatoapis.com/v1';
 
 	/** Public sample print file of Gelato, used for price checks when no design exists yet */
 	public const SAMPLE_FILE = 'https://cdn-origin.gelato-api-dashboard.ie.live.gelato.tech/docs/sample-print-files/logo.png';
@@ -65,6 +66,17 @@ class Gelato {
 	 */
 	public function getProduct(string $product_uid): array {
 		return $this->request('GET', self::PRODUCT_URL . '/products/' . rawurlencode($product_uid));
+	}
+
+	/**
+	 * A product template made in the Gelato dashboard (its variants hold the image placeholders).
+	 *
+	 * @param string $template_id
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function getTemplate(string $template_id): array {
+		return $this->request('GET', self::TEMPLATE_URL . '/templates/' . rawurlencode($template_id));
 	}
 
 	/**

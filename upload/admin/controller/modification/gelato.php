@@ -86,7 +86,9 @@ class ControllerModificationGelato extends Controller {
 			'text_not_ordered', 'text_cleanup', 'text_cleanup_last', 'column_reference', 'column_date',
 			'column_summary', 'column_order', 'column_shop_product', 'text_view',
 			'tab_orders', 'text_orders_info', 'text_no_orders', 'column_customer', 'column_total', 'column_order_status',
-			'column_gelato_status', 'entry_webhook', 'help_webhook', 'entry_webhook_key', 'help_webhook_key', 'button_dashboard'
+			'column_gelato_status', 'entry_webhook', 'help_webhook', 'entry_webhook_key', 'help_webhook_key', 'button_dashboard',
+			'entry_probe', 'entry_probe_product', 'entry_probe_template', 'help_probe', 'button_probe', 'text_probe_found',
+			'text_probe_none', 'text_probe_raw'
 		]);
 
 		$this->flash();
@@ -132,7 +134,23 @@ class ControllerModificationGelato extends Controller {
 		$this->load->model('localisation/country');
 		$this->load->model('localisation/currency');
 
-		$this->data['countries'] = $this->model_localisation_country->getCountries();
+		// Gelato only knows a country by its two letter code. England, Scotland and so on share the code GB, and
+		// the list would mark all of them as chosen, so only one entry is kept per code: the plain country name
+		$this->data['countries'] = [];
+
+		foreach ($this->model_localisation_country->getCountries() as $country) {
+			$code = (string)$country['iso_code_2'];
+
+			if ($code === '') {
+				continue;
+			}
+
+			if (!isset($this->data['countries'][$code]) || (!str_contains((string)$country['name'], ' (') && str_contains((string)$this->data['countries'][$code]['name'], ' ('))) {
+				$this->data['countries'][$code] = $country;
+			}
+		}
+
+		$this->data['countries'] = array_values($this->data['countries']);
 		$this->data['currencies'] = $this->model_localisation_currency->getCurrencies();
 
 		// Blank products
@@ -411,6 +429,119 @@ class ControllerModificationGelato extends Controller {
 		}
 
 		$this->json($json);
+	}
+
+	/**
+	 * Ajax: show what Gelato answers for one product ID, and for a template if its ID is given.
+	 *
+	 * Nothing is saved. It is meant to find out whether the print area sizes can be read from the API.
+	 *
+	 * @return void
+	 */
+	public function probe(): void {
+		$this->language->load('modification/' . $this->name);
+
+		$json = [];
+
+		$product_uid = $this->decode($this->posted('product_uid'));
+		$template_id = $this->decode($this->posted('template_id'));
+
+		if (($this->request->server['REQUEST_METHOD'] !== 'POST') || !$this->user->hasPermission('modify', 'modification/' . $this->name)) {
+			$json['error'] = $this->language->get('error_permission');
+		} elseif ((string)$this->config->get('gelato_api_key') === '') {
+			$json['error'] = $this->language->get('error_no_key');
+		} elseif (($product_uid === '') && ($template_id === '')) {
+			$json['error'] = $this->language->get('error_probe_empty');
+		} elseif (($product_uid !== '') && !preg_match('/^[A-Za-z0-9_.\-]{1,255}$/', $product_uid)) {
+			$json['error'] = $this->language->get('error_probe_product');
+		} elseif (($template_id !== '') && !preg_match('/^[A-Za-z0-9\-]{1,64}$/', $template_id)) {
+			$json['error'] = $this->language->get('error_probe_template');
+		} else {
+			try {
+				$client = $this->client((string)$this->config->get('gelato_api_key'));
+
+				$json['results'] = [];
+
+				if ($product_uid !== '') {
+					$json['results'][] = $this->probeResult($this->language->get('text_probe_product'), fn(): array => $client->getProduct($product_uid));
+				}
+
+				if ($template_id !== '') {
+					$json['results'][] = $this->probeResult($this->language->get('text_probe_template'), fn(): array => $client->getTemplate($template_id));
+				}
+			} catch (\Exception $e) {
+				$json['error'] = $e->getMessage();
+			}
+		}
+
+		$this->json($json);
+	}
+
+	/**
+	 * One answer of Gelato, as text, with the entries which look like sizes picked out.
+	 *
+	 * @param string   $title
+	 * @param callable $call   Asks Gelato, returns the answer
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function probeResult(string $title, callable $call): array {
+		try {
+			$answer = $call();
+
+			$found = [];
+
+			$this->sizeHints($answer, '', $found);
+
+			return [
+				'title' => $title,
+				'ok'    => true,
+				'found' => $found,
+				'raw'   => mb_strcut((string)json_encode($answer, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR), 0, 60000, 'UTF-8')
+			];
+		} catch (\Exception $e) {
+			return [
+				'title' => $title,
+				'ok'    => false,
+				'error' => $this->apiError($e)
+			];
+		}
+	}
+
+	/**
+	 * Collect the entries of an answer whose name, or the name of the group they sit in, suggests a size or
+	 * an area. A list with such a name is shown even when it is empty.
+	 *
+	 * @param mixed              $data
+	 * @param string             $path
+	 * @param array<int, string> $found
+	 * @param bool               $inside  A group above this level has such a name
+	 *
+	 * @return void
+	 */
+	private function sizeHints($data, string $path, array &$found, bool $inside = false): void {
+		if (!is_array($data)) {
+			return;
+		}
+
+		foreach ($data as $key => $value) {
+			if (count($found) >= 150) {
+				return;
+			}
+
+			$name = $path . (is_int($key) ? '[' . $key . ']' : (($path === '') ? '' : '.') . $key);
+			$match = $inside || (!is_int($key) && preg_match('/area|print|bleed|placeholder|width|height|dimension|size|measure|unit|length|chest|sleeve/i', (string)$key));
+
+			if (is_array($value)) {
+				if (!$value && $match) {
+					$found[] = $name . ' = (empty list)';
+				}
+
+				$this->sizeHints($value, $name, $found, (bool)$match);
+			} elseif ($match && is_scalar($value)) {
+				$found[] = $name . ' = ' . mb_substr((string)(is_bool($value) ? ($value ? 'true' : 'false') : $value), 0, 120, 'UTF-8');
+			}
+		}
 	}
 
 	/**

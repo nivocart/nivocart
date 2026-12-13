@@ -253,6 +253,15 @@
                 <div id="gelato-test-result"></div></td>
             </tr>
             <tr>
+              <td><?php echo $entry_probe; ?><span class="help"><?php echo $help_probe; ?></span></td>
+              <td><?php echo $entry_probe_product; ?><br />
+                <input type="text" id="gelato-probe-product" value="" size="80" autocomplete="off" /><br />
+                <?php echo $entry_probe_template; ?><br />
+                <input type="text" id="gelato-probe-template" value="" size="40" autocomplete="off" />
+                <a id="button-gelato-probe" class="button button-align ripple"><i class="fa fa-search"></i> &nbsp; <?php echo $button_probe; ?></a>
+                <div id="gelato-probe-result"></div></td>
+            </tr>
+            <tr>
               <td><?php echo $entry_country; ?><span class="help"><?php echo $help_country; ?></span></td>
               <td><select name="gelato_country">
               <?php foreach ($countries as $country) { ?>
@@ -433,6 +442,57 @@ $('#button-gelato-test').on('click', function() {
     },
     error: function(xhr, ajaxOptions, thrownError) {
       $('#gelato-test-result').append($('<div class="warning"></div>').text(thrownError + ' ' + xhr.statusText));
+    }
+  });
+});
+
+$('#button-gelato-probe').on('click', function() {
+  $.ajax({
+    url: 'index.php?route=modification/gelato/probe&token=<?php echo $token; ?>',
+    type: 'post',
+    dataType: 'json',
+    data: {product_uid: $('#gelato-probe-product').val(), template_id: $('#gelato-probe-template').val()},
+    beforeSend: function() {
+      $('#button-gelato-probe').after('<span class="wait">&nbsp;<img src="view/image/loading.gif" alt="" /></span>');
+      $('#gelato-probe-result').empty();
+    },
+    complete: function() {
+      $('.wait').remove();
+    },
+    success: function(json) {
+      var box = $('#gelato-probe-result');
+
+      if (json['error']) {
+        box.append($('<div class="warning"></div>').text(json['error']));
+      }
+
+      $.each(json['results'] || [], function(index, result) {
+        var section = $('<div></div>');
+
+        section.append($('<h3></h3>').text(result['title']));
+
+        if (!result['ok']) {
+          section.append($('<div class="warning"></div>').text(result['error']));
+          box.append(section);
+
+          return;
+        }
+
+        if (result['found'].length) {
+          section.append($('<p></p>').text(<?php echo json_encode($text_probe_found); ?>));
+          section.append($('<textarea readonly="readonly" cols="100"></textarea>').attr('rows', Math.min(result['found'].length, 16) + 1).val(result['found'].join('\n')));
+        } else {
+          section.append($('<div class="attention"></div>').text(<?php echo json_encode($text_probe_none); ?>));
+        }
+
+        section.append($('<p></p>').text(<?php echo json_encode($text_probe_raw); ?>));
+        section.append($('<textarea readonly="readonly" cols="100" rows="16"></textarea>').val(result['raw']));
+
+        box.append(section);
+      });
+    },
+    error: function(xhr, ajaxOptions, thrownError) {
+      $('#gelato-probe-result').append($('<div class="warning"></div>').text(thrownError + ' ' + xhr.statusText));
     }
   });
 });
