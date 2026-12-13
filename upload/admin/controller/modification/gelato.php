@@ -280,7 +280,7 @@ class ControllerModificationGelato extends Controller {
 		$this->data['order_pagination'] = $order_pagination->render();
 		$this->data['dashboard'] = self::DASHBOARD_URL;
 		$this->data['open_orders'] = (($this->request->get['tab'] ?? '') === 'orders');
-		$this->data['webhook_url'] = htmlspecialchars($this->catalogUrl() . 'gelato_webhook.php', ENT_QUOTES, 'UTF-8');
+		$this->data['webhook_url'] = htmlspecialchars($this->catalogUrl() . 'catalog/webhooks/gelato.php', ENT_QUOTES, 'UTF-8');
 		$this->data['webhook_key'] = $this->model_modification_gelato->webhookKey();
 
 		// Setup Reference panel, the same one the payment settings use
@@ -290,7 +290,7 @@ class ControllerModificationGelato extends Controller {
 		$this->data['setup_url_label'] = $this->language->get('text_setup_url_label');
 		$this->data['setup_url_hint'] = $this->language->get('text_setup_url_hint');
 		$this->data['setup_sections'] = $language_data['setup_sections'];
-		$this->data['setup_url'] = $this->catalogUrl() . 'gelato_webhook.php';
+		$this->data['setup_url'] = $this->catalogUrl() . 'catalog/webhooks/gelato.php';
 
 		$this->data['blanks'] = $this->model_modification_gelato->getBases(0, 1000);
 

@@ -448,7 +448,7 @@ $_['setup_sections'] = [
 		'title' => 'If the webhook test fails',
 		'rows'  => [
 			['401', 'The header name or value does not match. If both are right, your server may be dropping the header: untick the authorization box and use the Webhook URL followed by <code>?key=</code> and your Webhook Key.'],
-			['404', 'The URL is wrong, or <code>gelato_webhook.php</code> has not been uploaded.'],
+			['404', 'The URL is wrong, or <code>catalog/webhooks/gelato.php</code> has not been uploaded.'],
 			['405', 'The method is not HTTP POST.'],
 			['500', 'Check <code>system/logs/gelato_webhook.log</code>.'],
 		],

@@ -5,11 +5,27 @@
  * Gelato calls this address when an order changes. The message is only taken as a sign to look: the real
  * state is always asked from Gelato with the API key, so a forged message cannot change anything.
  *
- * The address holds a secret key, shown on the Settings tab of the Gelato page.
+ * The address holds a secret key, shown on the Settings tab of the Gelato page:
+ *   https://yourdomain.com/catalog/webhooks/gelato.php?key=SECRET
+ *
+ * Problems are written to:
+ *   system/logs/gelato_webhook.log
+ *
+ * NOTE: Add to .htaccess to prevent URL rewriting for this folder:
+ *   RewriteRule ^catalog/webhooks/ - [L]
+ *
+ * Intended location: catalog/webhooks/gelato.php
  *
  * @package NivoCart
  */
-if (!file_exists(__DIR__ . '/config.php')) {
+
+// -----------------------------------------------------------------
+// Bootstrap, same pattern as the other webhooks, no startup.php
+// catalog/webhooks/ is two levels below store root
+// -----------------------------------------------------------------
+define('DIR_ROOT', realpath(__DIR__ . '/../../') . '/');
+
+if (!file_exists(DIR_ROOT . 'config.php')) {
 	http_response_code(404);
 	exit();
 }
@@ -20,12 +36,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
 	exit();
 }
 
-require_once __DIR__ . '/config.php';
-require_once DIR_SYSTEM . 'library/db.php';
+require_once DIR_ROOT . 'config.php';
+require_once DIR_SYSTEM . 'database/mysqli.php';
 require_once DIR_SYSTEM . 'library/log.php';
 
 try {
-	$db = new DB(DB_DRIVER, DB_HOSTNAME, DB_USERNAME, DB_PASSWORD, DB_DATABASE, DB_PORT);
+	$db = new DBMySQLi(DB_HOSTNAME, DB_USERNAME, DB_PASSWORD, DB_DATABASE, (int)DB_PORT);
 
 	$settings = [];
 
