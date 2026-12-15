@@ -10,6 +10,7 @@ Release: TBA
 
 - Add optional Gelato Modification to connect to the Gelato API.
 - Add Google Merchant Reviews Opt-in script functionality in Settings.
+- Add support for WebP images operations in both Admin File Managers.
 - Fix Cache error triggered when the same cache file is being deleted twice.
 
 

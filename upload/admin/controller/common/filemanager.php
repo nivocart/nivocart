@@ -196,7 +196,7 @@ class ControllerCommonFileManager extends Controller {
 		$page = isset($this->request->post['page']) ? max(1, (int)$this->request->post['page']) : 1;
 		$per_page = 168;
 
-		$allowed = ['jpg','jpeg','png','gif','mp3','mp4','oga','ogv','ogg','webm','m4a','m4v','wav','wma','wmv','zip','rar','pdf','swf','flv'];
+		$allowed = ['jpg','jpeg','png','gif','webp','mp3','mp4','oga','ogv','ogg','webm','m4a','m4v','wav','wma','wmv','zip','rar','pdf','swf','flv'];
 		$suffix = ['B','KB','MB','GB','TB','PB','EB','ZB','YB'];
 
 		if (!is_dir($directory)) {
@@ -575,7 +575,7 @@ class ControllerCommonFileManager extends Controller {
 		$fileName = htmlspecialchars(basename(str_replace("\0", '', html_entity_decode($filename, ENT_QUOTES, 'UTF-8'))), ENT_QUOTES, 'UTF-8');
 
 		// Extension whitelist: evaluated unconditionally on every request and every chunk
-		$allowed = ['jpg','jpeg','png','gif','mp3','mp4','oga','ogv','ogg','webm','m4a','m4v','wav','wma','wmv','zip','rar','pdf','swf','flv'];
+		$allowed = ['jpg','jpeg','png','gif','webp','mp3','mp4','oga','ogv','ogg','webm','m4a','m4v','wav','wma','wmv','zip','rar','pdf','swf','flv'];
 
 		$ext = strtolower(pathinfo($fileName, PATHINFO_EXTENSION));
 
@@ -665,7 +665,7 @@ class ControllerCommonFileManager extends Controller {
 
 		// Once the last chunk is written, make sure images really are images
 		if ($chunks < 2 || $chunk >= ($chunks - 1)) {
-			if (in_array($ext, ['jpg','jpeg','png','gif'], true) && !@getimagesize($targetDir . DIRECTORY_SEPARATOR . $fileName)) {
+			if (in_array($ext, ['jpg','jpeg','png','gif','webp'], true) && !@getimagesize($targetDir . DIRECTORY_SEPARATOR . $fileName)) {
 				@unlink($targetDir . DIRECTORY_SEPARATOR . $fileName);
 
 				$this->multiError(107, $this->language->get('error_file_type'));
