@@ -111,6 +111,7 @@ class ControllerCheckoutCheckout extends Controller {
 
 		// Language strings
 		$this->data['heading_title'] = $this->language->get('heading_title');
+
 		$this->data['text_cart'] = $this->language->get('text_cart');
 		$this->data['text_checkout_payment_address'] = $this->language->get('text_checkout_payment_address');
 		$this->data['text_checkout_shipping_address'] = $this->language->get('text_checkout_shipping_address');
@@ -141,7 +142,7 @@ class ControllerCheckoutCheckout extends Controller {
 		$this->data['entry_zone'] = $this->language->get('entry_zone');
 		$this->data['entry_shipping'] = $this->language->get('entry_shipping');
 
-		$this->data['button_continue'] = $this->language->get('button_continue');
+		$this->data['button_continue'] = $this->language->get('button_confirm');
 
 		$this->data['logged'] = $this->customer->isLogged();
 		$this->data['guest_checkout'] = (bool)$this->config->get('config_guest_checkout');
